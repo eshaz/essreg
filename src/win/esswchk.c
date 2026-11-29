@@ -2027,7 +2027,7 @@ static void check_player(void) {
   struct esfm_session s0[2], s[2];
   struct songrun r;
   HINSTANCE h;
-  u32 t_open, t_first = 0, now, last = 0;
+  u32 t_open, t_first = 0, now, last = 0, n;
   int which = -1, i, v;
 
   section("player", "the song in the program for .MID files");
@@ -2073,8 +2073,17 @@ static void check_player(void) {
           r.drv_ms = now - t_first;
         r.s[0] = s[0];
         r.s[1] = s[1];
-        if (s[which].closes != s0[which].closes)
-          break; // its session ended
+        if (s[which].closes != s0[which].closes) {
+          if (t_first)
+            break; // its session ended
+          // closed before a message, as a program that tries the device
+          // first: the next session is the song's
+          s0[0] = s[0];
+          s0[1] = s[1];
+          which = -1;
+          memset(r.s, 0, sizeof(r.s));
+          t_open = now;
+        }
       }
     }
     if (which < 0 && now - t_open > PLAYER_OPEN_MS)
@@ -2107,10 +2116,10 @@ static void check_player(void) {
   r.w.drv_first = r.s[which].first;
   r.w.drv_first_at = r.s[which].first_at;
   r.w.song_ms = song.s.ms;
-  for (i = 0; (u32)i < song.s.events; i++) {
-    u32 d = song.ev[i].data, k;
+  for (n = 0; n < song.s.events; n++) {
+    u32 d = song.ev[n].data, k;
     if (MF_KIND(d) == MF_MSG && (d & 0xF0) == 0x90 && (d >> 16 & 0x7F)) {
-      k = (u32)((song.ev[i].ms + r.w.lead_ms) / rec.block_ms);
+      k = (u32)((song.ev[n].ms + r.w.lead_ms) / rec.block_ms);
       if (rec.notes && k < rec.max && rec.notes[k] < 0xFFFF)
         rec.notes[k]++;
     }
