@@ -125,6 +125,53 @@ int wchk_fm_rate(double hz, double secs, char *text);
 // sb.box: sb16test's report from the DOS box
 int wchk_sbt_verdict(const struct wchk_sbt *s, char *text);
 
+// a song played through a MIDI device to its end, recorded digitally in
+// blocks: block k's level, its notes on, and what the calls and the driver
+// said. The sound stopped where a silence of WCHK_GAP_MS or more holds at
+// least WCHK_GAP_NOTES notes on of the song
+#define WCHK_SILENT 255   // a block's level without any sound
+#define WCHK_QUIET 80     // a level this far below full scale or more is silent
+#define WCHK_GAP_MS 2000  // the shortest silence that stops a song
+#define WCHK_GAP_NOTES 3  // with at least these notes on in it
+#define WCHK_LATE_MS 1500 // a player's messages that end this early stopped
+struct wchk_song {
+  // block k starts at k * block_ms - lead_ms of the song; level[k] is
+  // wchk_level's, notes[k] the song's notes on in the block; NULL level
+  // for no recording
+  const u8 *level;
+  const u16 *notes;
+  u32 blocks;
+  double block_ms, lead_ms;
+  u32 song_ms; // the song's last message
+  // the calls: messages sent (short ones), and the answers with an error
+  u32 sent, refused, first_at;
+  u16 first;
+  // the driver's counts of the session (fixed driver 8 and up), and
+  // whether the device was seen suspended
+  int have_drv, suspended;
+  u32 drv_msgs, drv_refused, drv_first_at;
+  u16 drv_first;
+  // a stream: its buffers queued and back, the last back at took_ms
+  int stream;
+  u32 bufs, bufs_back, took_ms;
+};
+
+// a block's level in dB below full scale, 0 to 254, from the RMS of its
+// frames' two sides, or WCHK_SILENT without a sound
+u8 wchk_level(const s16 *pcm, u16 frames);
+
+// the first silence that stops the song, its first and last blocks into
+// from and to (-1 for none), the last block with a sound into heard (-1
+// for none); the notes on in that silence
+u32 wchk_song_gap(const struct wchk_song *s, long *from, long *to, long *heard);
+
+// midi.opl, midi.esfm and their .strm: the song played to its end
+int wchk_song(const struct wchk_song *s, char *text);
+
+// midi.player: the song in the program for .MID files, whose messages
+// reached the device from its start to msgs_ms
+int wchk_player(const struct wchk_song *s, u32 msgs_ms, char *text);
+
 // /sim: old 0 for the fixed drivers, 1 for those before the fixes
 // a channel's count at us, moving at rate units a second down a ring of
 // ring units, as VxD 0004 gives reading i: once in 300 readings torn,
@@ -142,5 +189,9 @@ u32 wchk_sim_drain(int run, int old);
 // DAC's rate, on the side a channel panned to side ('l' or 'r') plays on,
 // the other side with old
 void wchk_sim_fm(s16 *pcm, u16 frames, u32 at, char side, int old);
+
+// a song's block k of blocks: a sound 30 dB down while a note on came in
+// the two seconds before, else silent
+u8 wchk_sim_level(const u16 *notes, u32 blocks, u32 k, double block_ms);
 
 #endif /* WCHK_H */

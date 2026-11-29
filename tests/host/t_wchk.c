@@ -282,6 +282,118 @@ static void test_sim_pos(void) {
   CHECK(p.worst_back > 250 && p.worst_back <= 256);
 }
 
+// a song of 100 blocks of 100 ms, a note on in each: level for the blocks
+// up to sound, silent after
+static u8 song_level[100];
+static u16 song_notes[100];
+
+static void song_setup(struct wchk_song *s, long sound) {
+  long k;
+
+  memset(s, 0, sizeof(*s));
+  for (k = 0; k < 100; k++) {
+    song_level[k] = k < sound ? 20 : WCHK_SILENT;
+    song_notes[k] = 1;
+  }
+  s->level = song_level;
+  s->notes = song_notes;
+  s->blocks = 100;
+  s->block_ms = 100;
+  s->lead_ms = 500;
+  s->song_ms = 9000;
+  s->sent = s->drv_msgs = 1000;
+  s->have_drv = 1;
+}
+
+static void test_song(void) {
+  struct wchk_song s;
+  s16 pcm[2 * 100];
+  long from, to, heard;
+  int i;
+
+  // a block's level
+  memset(pcm, 0, sizeof(pcm));
+  CHECK_EQ(wchk_level(pcm, 100), WCHK_SILENT);
+  for (i = 0; i < 200; i++)
+    pcm[i] = (s16)(i & 1 ? -16384 : 16384);
+  CHECK_EQ(wchk_level(pcm, 100), 6); // half of full scale
+  for (i = 0; i < 200; i++)
+    pcm[i] = (s16)(i & 1 ? -1 : 1);
+  CHECK(wchk_level(pcm, 100) >= WCHK_QUIET); // a bit's noise: silent
+  // the sound to the end: no gap, the last block heard
+  song_setup(&s, 100);
+  CHECK_EQ(wchk_song_gap(&s, &from, &to, &heard), 0);
+  CHECK_EQ(from, -1);
+  CHECK_EQ(heard, 99);
+  CHECK_EQ(wchk_song(&s, text), WCHK_PASS);
+  CHECK(!strcmp(text, "the sound to 9.5 s of 9.0 s; 1000 sent; the driver "
+                      "took 1000, refused none"));
+  // silent from block 60 on while notes come: stopped at 5.5 s
+  song_setup(&s, 60);
+  CHECK_EQ(wchk_song_gap(&s, &from, &to, &heard), 40);
+  CHECK_EQ(from, 60);
+  CHECK_EQ(to, 99);
+  CHECK_EQ(heard, 59);
+  CHECK_EQ(wchk_song(&s, text), WCHK_FAIL);
+  CHECK(
+      !strncmp(text, "silent 5.5 to 9.5 s of 9.0 s while 40 notes came;", 49));
+  // a silence of a second, or a rest without notes, stops nothing
+  song_setup(&s, 100);
+  for (i = 30; i < 40; i++)
+    song_level[i] = WCHK_SILENT;
+  for (i = 50; i < 80; i++) {
+    song_level[i] = WCHK_SILENT;
+    song_notes[i] = 0;
+  }
+  CHECK_EQ(wchk_song_gap(&s, &from, &to, &heard), 0);
+  CHECK_EQ(wchk_song(&s, text), WCHK_PASS);
+  // refusals, the calls' and the driver's, and a suspended device
+  song_setup(&s, 100);
+  s.refused = s.drv_refused = 12;
+  s.first = s.drv_first = 3;
+  s.first_at = s.drv_first_at = 761;
+  s.suspended = 1;
+  CHECK_EQ(wchk_song(&s, text), WCHK_FAIL);
+  CHECK(strstr(text, "1000 sent, 12 refused from message 761 (error 3)"));
+  CHECK(strstr(text, "the driver took 1000, refused 12 from message 761 "
+                     "(error 3); suspended"));
+  // messages that didn't reach the driver
+  song_setup(&s, 100);
+  s.drv_msgs = 999;
+  CHECK_EQ(wchk_song(&s, text), WCHK_FAIL);
+  // ESS's driver counts nothing, and no recording: the calls decide
+  song_setup(&s, 100);
+  s.have_drv = 0;
+  s.level = 0;
+  CHECK_EQ(wchk_song(&s, text), WCHK_PASS);
+  CHECK(!strcmp(text, "not recorded; 1000 sent; the driver counts nothing "
+                      "(before version 8)"));
+  // a stream: every buffer back, or one missing
+  song_setup(&s, 100);
+  s.stream = 1;
+  s.bufs = s.bufs_back = 37;
+  s.took_ms = 9012;
+  CHECK_EQ(wchk_song(&s, text), WCHK_PASS);
+  CHECK(strstr(text, "; 37 of 37 buffers back in 9.0 s"));
+  s.bufs_back = 36;
+  CHECK_EQ(wchk_song(&s, text), WCHK_FAIL);
+  // a player's messages to the end, or stopped early
+  song_setup(&s, 100);
+  CHECK_EQ(wchk_player(&s, 8960, text), WCHK_PASS);
+  CHECK(!strcmp(text, "its messages to 9.0 s of 9.0 s; the driver took "
+                      "1000, refused none; the sound to 9.5 s of 9.0 s"));
+  song_setup(&s, 60);
+  CHECK_EQ(wchk_player(&s, 5400, text), WCHK_FAIL);
+  CHECK(!strncmp(text, "its messages stopped at 5.4 s of 9.0 s;", 39));
+  // /sim: a sound while notes come
+  song_setup(&s, 100);
+  for (i = 0; i < 100; i++)
+    song_notes[i] = i < 50;
+  CHECK_EQ(wchk_sim_level(song_notes, 100, 49, 100), 30);
+  CHECK_EQ(wchk_sim_level(song_notes, 100, 69, 100), 30);
+  CHECK_EQ(wchk_sim_level(song_notes, 100, 70, 100), WCHK_SILENT);
+}
+
 int main(void) {
   test_fit();
   test_sides();
@@ -292,5 +404,6 @@ int main(void) {
   test_drain();
   test_fm();
   test_sim_pos();
+  test_song();
   return CHECK_DONE("t_wchk");
 }

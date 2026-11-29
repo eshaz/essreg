@@ -63,6 +63,24 @@ extern int esfm_bank_touched;
 // stress test (see docs/ESFM_MIDI.md)
 #define ESFM_VOICES 18
 
+// fixed driver 8 and up: a device's counts of its session, what a program
+// sent the device since it opened it and what the driver answered
+// (src/esfm/esfmfix.asm, fix_count); they stay after the close until the
+// next open
+struct esfm_session {
+  u32 msgs;     // MODM_DATA
+  u32 notes;    // of them notes on, 9xh with a velocity
+  u32 longs;    // MODM_LONGDATA
+  u32 first_at; // msgs when the first answer with an error came
+  u32 last;     // the last MODM_DATA's message
+  u16 resets;   // MODM_RESET
+  u16 refused;  // answers with an error, up to FFFFh
+  u16 first;    // the first of those errors
+  u16 opens;    // MODM_OPEN taken since the driver started
+  u16 closes;   // MODM_CLOSE taken
+  u16 open;     // 1 while a session runs
+};
+
 struct esfm_voice {
   u8 flags;   // 1 keyed on, 2 keyed off, 4 note off held by the pedal,
               // 8 second voice of a patch
@@ -109,6 +127,9 @@ struct esfm_diag {
   // the notes of songs' base-level copies that MpcSongs left out
   u16 opl3_att;
   u16 mpc_drops;
+  // fixed driver 8 and up: the ESFM device's (0) and the OPL3 device's (1)
+  // counts of their sessions
+  struct esfm_session dev[2];
   char why[96]; // why nothing could be read
 };
 
@@ -151,5 +172,10 @@ int esfm_diag_read(struct esfm_diag *d, int read_chip);
 // with no note playing, is a stuck note
 void esfm_diag_text(const struct esfm_diag *d, int rc, const char *nl,
                     char *buf, unsigned size);
+
+// a device's session as one line, without its end, into buf: name, its
+// opens, and its last session's counts
+void esfm_session_text(const struct esfm_session *s, const char *name,
+                       char *buf, unsigned size);
 
 #endif /* ESFMLIVE_H */

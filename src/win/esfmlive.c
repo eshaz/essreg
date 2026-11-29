@@ -199,6 +199,7 @@ static u16 fix_version(const struct live *lv) {
 #define FIX_OPTS 304
 #define FIX_OPATH 318
 #define FIX_V7 582 // version 7: fix_opl3_att and fix_mpc_drops
+#define FIX_V8 586 // version 8: each device's session, 32 bytes a device
 static u16 fix_opts(const struct live *lv) {
   const u8 __far *fix = find_fix(lv);
 
@@ -500,6 +501,28 @@ int esfm_diag_read(struct esfm_diag *d, int read_chip) {
     d->opl3_att = *(u16 __far *)(fix + FIX_V7);
     d->mpc_drops = *(u16 __far *)(fix + FIX_V7 + 2);
   }
+  // version 8: each device's counts of its session (src/esfm/esfmfix.asm),
+  // which MIDI callbacks change at interrupt time
+  if (fix && d->version >= 8 &&
+      (u32)(FP_OFF(fix) - FP_OFF(lv.dg)) + FIX_V8 + 64 <= dgsize) {
+    _disable();
+    for (i = 0; i < 2; i++) {
+      const u8 __far *s = fix + FIX_V8 + 32 * i;
+      struct esfm_session *o = &d->dev[i];
+      o->msgs = *(u32 __far *)s;
+      o->notes = *(u32 __far *)(s + 4);
+      o->longs = *(u32 __far *)(s + 8);
+      o->first_at = *(u32 __far *)(s + 12);
+      o->last = *(u32 __far *)(s + 16);
+      o->resets = *(u16 __far *)(s + 20);
+      o->refused = *(u16 __far *)(s + 22);
+      o->first = *(u16 __far *)(s + 24);
+      o->opens = *(u16 __far *)(s + 26);
+      o->closes = *(u16 __far *)(s + 28);
+      o->open = *(u16 __far *)(s + 30) & 1;
+    }
+    _enable();
+  }
   // version 5: the OPL3 device (src/esfm/esfmopl.asm), whose program may
   // write the chip itself while it's open, also after a power resume
   d->opl3 = fix && d->version >= 5 && ((opl & 1) || opl_client);
@@ -644,6 +667,31 @@ static void settings_text(const struct esfm_diag *d, const char *nl, char *buf,
   }
 }
 
+// a device's session, as the fixed driver 8 and up counts it
+void esfm_session_text(const struct esfm_session *s, const char *name,
+                       char *buf, unsigned size) {
+  char part[64];
+
+  if (!s->opens) {
+    _bprintf(buf, size, "%s: not opened since the driver started", name);
+    return;
+  }
+  _bprintf(buf, size,
+           "%s: %u open%s; %s session: %lu messages, %lu notes on, %lu long, "
+           "%u reset%s, ",
+           name, s->opens, s->opens == 1 ? "" : "s",
+           s->open ? "its open" : "its last", (unsigned long)s->msgs,
+           (unsigned long)s->notes, (unsigned long)s->longs, s->resets,
+           s->resets == 1 ? "" : "s");
+  if (s->refused)
+    _bprintf(part, sizeof(part),
+             "%u refused, the first (error %u) at message %lu", s->refused,
+             s->first, (unsigned long)s->first_at);
+  else
+    _bprintf(part, sizeof(part), "none refused");
+  add(buf, size, part);
+}
+
 static const char *note_name(u8 note, char *buf) {
   static const char names[] = "C C#D D#E F F#G G#A A#B ";
   buf[0] = names[(note % 12) * 2];
@@ -688,6 +736,17 @@ void esfm_diag_text(const struct esfm_diag *d, int rc, const char *nl,
     file_text(d, 0, nl, buf, size);
   if (d->fixed && d->version >= 6 && (d->opts & ESFM_OPT_OPL3))
     file_text(d, 1, nl, buf, size);
+  if (d->fixed && d->version >= 8) {
+    static char session[200];
+    for (i = 0; i < 2; i++) {
+      if (i && !(d->opts & ESFM_OPT_OPL3))
+        break;
+      esfm_session_text(&d->dev[i], i ? "OPL3 device" : "ESFM device", session,
+                        sizeof(session));
+      add(session, sizeof(session), nl);
+      strncat(buf, session, size - strlen(buf) - 1);
+    }
+  }
   sprintf(line, "%sVoice  Channel  Note   State          Age  Chip%s", nl, nl);
   strncat(buf, line, size - strlen(buf) - 1);
   for (i = 0; i < ESFM_VOICES; i++) {

@@ -152,10 +152,104 @@ modMessage:
         pop     dx
         pop     ax
 .ret:
+        call    fix_count
         lea     sp,[bp-2]
         pop     ds
         pop     bp
         retf    0x10
+
+; the device's counts of its session for this call, AX:DX = its answer:
+; MODM_OPEN taken starts a session with every count at 0, and the counts
+; stay after MODM_CLOSE until the next open.  Keeps every register
+fix_count:
+        push    bx
+        push    cx
+        push    dx
+        pushf
+        cli
+        mov     bx,[ARG_ID]
+        cmp     bx,1
+        ja      .out
+        mov     cl,5                    ; FD_SIZE bytes a device
+        shl     bx,cl
+        add     bx,fix_dev
+        mov     cx,[ARG_MSG]
+        cmp     cx,MODM_DATA
+        je      .data
+        cmp     cx,MODM_LONGDATA
+        je      .long
+        cmp     cx,MODM_RESET
+        je      .reset
+        or      ax,ax                   ; an open or close refused counts
+        jnz     .out                    ; for nothing
+        cmp     cx,MODM_OPEN
+        je      .open
+        cmp     cx,MODM_CLOSE
+        jne     .out
+        inc     word [bx+FD_CLOSES]
+        and     byte [bx+FD_FLAGS],~FDF_OPEN & 0xFF
+        jmp     .out
+.open:
+        inc     word [bx+FD_OPENS]
+        xor     cx,cx
+        mov     [bx+FD_MSGS],cx
+        mov     [bx+FD_MSGS+2],cx
+        mov     [bx+FD_NOTES],cx
+        mov     [bx+FD_NOTES+2],cx
+        mov     [bx+FD_LONGS],cx
+        mov     [bx+FD_LONGS+2],cx
+        mov     [bx+FD_FIRST_AT],cx
+        mov     [bx+FD_FIRST_AT+2],cx
+        mov     [bx+FD_LAST],cx
+        mov     [bx+FD_LAST+2],cx
+        mov     [bx+FD_RESETS],cx
+        mov     [bx+FD_REFUSED],cx
+        mov     [bx+FD_FIRST],cx
+        or      byte [bx+FD_FLAGS],FDF_OPEN
+        jmp     .out
+.data:
+        add     word [bx+FD_MSGS],1
+        adc     word [bx+FD_MSGS+2],0
+        mov     cx,[ARG_DW1]
+        mov     [bx+FD_LAST],cx
+        mov     cx,[ARG_DW1+2]
+        mov     [bx+FD_LAST+2],cx
+        mov     cl,[ARG_DW1]            ; a note on: 9xh with a velocity
+        and     cl,0xF0
+        cmp     cl,0x90
+        jne     .answer
+        cmp     byte [ARG_DW1+2],0
+        je      .answer
+        add     word [bx+FD_NOTES],1
+        adc     word [bx+FD_NOTES+2],0
+        jmp     .answer
+.long:
+        add     word [bx+FD_LONGS],1
+        adc     word [bx+FD_LONGS+2],0
+        jmp     .answer
+.reset:
+        inc     word [bx+FD_RESETS]
+.answer:
+        or      ax,ax
+        jz      .out
+        cmp     word [bx+FD_REFUSED],0
+        jne     .again
+        mov     [bx+FD_FIRST],ax
+        mov     cx,[bx+FD_MSGS]
+        mov     [bx+FD_FIRST_AT],cx
+        mov     cx,[bx+FD_MSGS+2]
+        mov     [bx+FD_FIRST_AT+2],cx
+.again:
+        inc     word [bx+FD_REFUSED]
+        jnz     .out
+        dec     word [bx+FD_REFUSED]    ; up to FFFFh
+.out:
+        pop     dx                      ; the flags
+        call    restore_if
+        pop     dx
+        pop     cx
+        pop     bx
+        ret
 
 ; turn IF back on if it's set in the flags in DX
 restore_if:

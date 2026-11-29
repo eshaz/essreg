@@ -126,6 +126,25 @@ MPC_MID         equ 2       ; channels 11 and 12
 OPL3_HEADROOM_DEFAULT equ 6
 OPL3_ATT_DEFAULT equ 8
 
+; ESFM_FIX: each device's counts of its session at fix_dev, from version 8
+; of the status block (esfmfix.asm, fix_count): what a program sent the
+; device from its MODM_OPEN on, and what the driver answered.  They stay
+; after MODM_CLOSE until the next open
+FD_MSGS         equ 0       ; dword: MODM_DATA
+FD_NOTES        equ 4       ; dword: of them notes on, 9xh with a velocity
+FD_LONGS        equ 8       ; dword: MODM_LONGDATA
+FD_FIRST_AT     equ 12      ; dword: FD_MSGS when the first error came
+FD_LAST         equ 16      ; dword: the last MODM_DATA's message
+FD_RESETS       equ 20      ; word: MODM_RESET
+FD_REFUSED      equ 22      ; word: answers with an error, to MODM_DATA,
+                            ; MODM_LONGDATA and MODM_RESET (up to FFFFh)
+FD_FIRST        equ 24      ; word: the first of those errors
+FD_OPENS        equ 26      ; word: MODM_OPEN taken, since the driver started
+FD_CLOSES       equ 28      ; word: MODM_CLOSE taken
+FD_FLAGS        equ 30      ; word: FDF_*
+FD_SIZE         equ 32
+FDF_OPEN        equ 1       ; FD_FLAGS: a session runs
+
 ; a channel of the OPL3 device
 OCH_PROG        equ 0       ; its program
 OCH_VOL         equ 1       ; controller 7

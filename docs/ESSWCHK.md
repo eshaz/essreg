@@ -83,6 +83,30 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
 * **opl.rate**: the same over 20 seconds while the OPL3 device has the chip
   in its OPL3 mode, as INFO with how far it is from 49,612.5 Hz. The
   laptop's runs measured both modes at the same rate.
+* **midi.esfm.before** and **midi.opl.before**: from version 1.8, what
+  ESFM.DRV counted of each device before esswchk opened any, from the
+  driver's version 8: its opens, and of its last session the messages, the
+  notes on, the long messages, the resets and the refused messages, with the
+  first refusal's error and the message it came at. esswchk started right
+  after a player stopped a song early shows how far the player's messages
+  came. **midi.before** says when the driver counts none.
+* **midi.song**: the song that plays to its end, `/midi=`'s file or else the
+  first `.MID` or `.RMI` file in esswchk's folder, with its format, tracks,
+  messages, notes on, sysex and length. SKIP without one.
+* **midi.opl** and **midi.esfm**: the song on the OPL3 device, then on the
+  ESFM device, as short messages each sent at its time, as Winamp's MIDI
+  output sends them, its sysex as long messages. **midi.opl.strm** and
+  **midi.esfm.strm**: the same as a midiStream, as Media Player plays it,
+  with MMSYSTEM sending the driver each message at its time. The FM
+  recording device records the FM digitally all along, and esswchk reads the
+  driver's counts of the session every 250 ms. PASS when the sound lasts to
+  the song's end, the driver took every message sent, none was refused and
+  the device wasn't suspended. FAIL says where the sound stopped, a silence
+  of 2 seconds or more while 3 or more notes came, the refused messages with
+  the first's error and number, and for a stream the buffers that didn't
+  come back. Each has a `.time` line: how late esswchk sent a message at
+  most, and the song's time of the driver's last new message. SKIP without
+  the device.
 * **sb.box**: `SB16BOX.BAT`, which esswchk writes next to itself, runs
   `sb16test /A` in a DOS box on the VxD's Sound Blaster 16, with `BLASTER`
   from the VxD's resources and `H` from `SoundBlaster16DMA`. esswchk closes
@@ -91,6 +115,14 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   processor: PASS when its summary has no FAIL, and its `ctl.poll16` line
   comes along. SKIP when the VxD's Sound Blaster 16 is off, or when
   `SB16TEST.EXE` isn't next to esswchk.
+* **midi.player**: last, the song opens in the program for `.MID` files, as
+  a double click opens it, and esswchk watches the session that the program
+  starts on the ESFM or the OPL3 device as above, from its first message,
+  the song's start, to its close or 30 seconds after the song's length; then
+  it tells Winamp to stop. FAIL when the program's messages stop more than
+  1.5 seconds before the song's end, the sound stops early, or the driver
+  refused a message, and the line says which. INFO when the program opened
+  neither device in 20 seconds, as when Winamp plays through DirectMusic.
 
 ## Running it
 
@@ -102,7 +134,13 @@ comes back by itself, with the drivers in place, and ESSCHECK's StartUp
 batch runs `esswchk /auto /R`. Where Windows doesn't end, a box says to
 restart in MS-DOS mode and run ESSCHECK. To run only the checks in Windows,
 put `sb16test.exe` next to it, close the programs that play sound and run
-`esswchk /auto`. The checks take about 10 minutes.
+`esswchk /auto`. The checks take about 10 minutes, and five times a song's
+length with a song next to esswchk.
+
+To check a song that a player stops early, put it next to esswchk before the
+run, and set the player for `.MID` files to play it on the ESFM or the OPL3
+device. Or play it in the player, and start `esswchk /auto /nobox` right
+after: `midi.esfm.before` and `midi.opl.before` give what the player sent.
 
 The options:
 * `/go`: the whole run, without the OK.
@@ -114,6 +152,8 @@ The options:
 * `/out=file`: the report, else `WCHECK.TXT` in esswchk's folder.
 * `/log=file`: the log, else `ESSWCHK.LOG`.
 * `/nobox`: no DOS box; the report says what to run in one.
+* `/midi=file`: the song, else the first `.MID` or `.RMI` file in esswchk's
+  folder; `/nomidi`: no song.
 * `/q`: the window closes when the run ends.
 * `/sim`: made-up measures of the fixed drivers, without the card, and
   `/sim=old` those of the drivers before the fixes.

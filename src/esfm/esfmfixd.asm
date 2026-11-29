@@ -5,9 +5,10 @@
 ; Licensed under GPL Version 3.0
 
 fix_sig:        db 'ESFMFIX', 0
-fix_version:    dw 7            ; 2: the bank file, 4: fix_opts, 5: the
+fix_version:    dw 8            ; 2: the bank file, 4: fix_opts, 5: the
                                 ; OPL3 device's DEV_OPL_READY, 6: its bank
-                                ; file, 7: its headroom and MpcSongs.  3
+                                ; file, 7: its headroom and MpcSongs, 8:
+                                ; each device's counts of its session.  3
                                 ; was an earlier build's pedal times
 fix_lock:       dw 0            ; nonzero while a call holds the driver
 q_head:         dw 0            ; next entry to handle
@@ -51,6 +52,11 @@ fix_opl3_blk:   dw 0            ; the file's block, 0 for the built-in bank
 ; and the notes of base-level copies that MpcSongs left out (esfmmpc.asm)
 fix_opl3_att:   dw OPL3_ATT_DEFAULT
 fix_mpc_drops:  dw 0
+
+; from version 8: each device's counts of its session, FD_SIZE bytes a
+; device, FD_* in esfmdev.inc (esfmfix.asm, fix_count), which esswchk reads
+; while a song plays to its end
+fix_dev:        times 2 * FD_SIZE db 0
 
 ; SYSTEM.INI keys (esfmini.asm): the key, its fix_opts bit
 fix_settings:

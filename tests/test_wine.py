@@ -358,6 +358,11 @@ class WineTest(unittest.TestCase):
         self.assertIn("Bank file: none, the driver's own bank plays", text)
         self.assertIn("OPL3 bank file: none, the driver's own bank plays",
                       text)
+        # version 8: each device's session, none yet under drvhold
+        self.assertIn("ESFM device: not opened since the driver started",
+                      text)
+        self.assertIn("OPL3 device: not opened since the driver started",
+                      text)
         self.assertEqual(text.count("  free"), 18)
 
     def test_esfm_settings_from_system_ini(self):
@@ -855,6 +860,70 @@ class WineTest(unittest.TestCase):
                   "/zz")
         self.assertIn("A bad command line", read(self.path("W7.LOG")).decode())
         self.assertFalse(os.path.exists(self.path("ONCE2.BAT")))
+
+    def test_esswchk_song(self):
+        """the song next to esswchk, One Stop of Windows XP: /sim plays it
+        through both devices, as short messages and as a midiStream, each
+        to its end, and leaves out the program for .MID files; /sim=old
+        has no OPL3 device and an ESFM.DRV that counts nothing; /midi=
+        names the song elsewhere, and /nomidi leaves it out"""
+        song = self.path("ONESTOP.MID")
+        shutil.copy(os.path.join(ROOT, "third_party", "windows_midi", "winxp",
+                                 "202 - One Stop.mid"), song)
+        self.addCleanup(os.remove, song)
+        res, text, log = self.wchk("W11", "/sim", "/auto", "/q", "/nobox")
+        self.assertEqual(res["midi.song"], [(
+            "INFO", "ONESTOP.MID: format 1, 17 tracks, 12463 messages, 4279 "
+            "notes on, 0 sysex, 247.4 s")])
+        for dev in ("esfm", "opl"):
+            self.assertEqual(res["midi.%s.before" % dev], [(
+                "INFO", "%s device: not opened since the driver started"
+                % ("ESFM" if dev == "esfm" else "OPL3"))])
+            for run in ("", ".strm"):
+                c = "midi.%s%s" % (dev, run)
+                self.assertEqual([r for r, _d in res[c]], ["PASS"], c)
+                self.assertTrue(res[c][0][1].startswith(
+                    "the sound to 249.2 s of 247.4 s; 12463 sent; the "
+                    "driver took 12463, refused none"), res[c][0][1])
+                self.assertEqual(res[c + ".time"][0][0], "INFO")
+            self.assertIn("37 of 37 buffers back in 247.4 s",
+                          res["midi.%s.strm" % dev][0][1])
+        self.assertEqual(res["midi.player"], [(
+            "SKIP", "/sim: no program plays ONESTOP.MID")])
+        self.assertIn("pass=13 fail=0 known=0", text)
+        # ESS's drivers: no OPL3 device, no sessions counted
+        res, text, log = self.wchk("W12", "/sim=old", "/auto", "/q",
+                                   "/nobox")
+        self.assertEqual(res["midi.before"][0][0], "INFO")
+        for c in ("midi.opl", "midi.opl.strm"):
+            self.assertEqual(res[c][0][0], "SKIP", c)
+        for c in ("midi.esfm", "midi.esfm.strm"):
+            self.assertEqual(res[c][0][0], "PASS", c)
+            self.assertIn("the driver counts nothing (before version 8)",
+                          res[c][0][1])
+        # /midi= and /nomidi, the song in a folder of its own
+        os.makedirs(self.path("SONGS"))
+        self.addCleanup(shutil.rmtree, self.path("SONGS"))
+        shutil.copy(song, self.path("SONGS/ONE.MID"))
+        os.remove(song)
+        res, text, log = self.wchk("W13", "/sim", "/auto", "/q", "/nobox")
+        self.assertEqual(res["midi.song"][0][0], "SKIP")
+        self.assertEqual(res["midi.player"], [("SKIP", "no song")])
+        res, text, log = self.wchk("W14", "/sim", "/auto", "/q", "/nobox",
+                                   r"/midi=SONGS\ONE.MID")
+        self.assertTrue(res["midi.song"][0][1].startswith("ONE.MID: format 1"))
+        self.assertIn("the song: SONGS\\ONE.MID", text)
+        res, text, log = self.wchk("W15", "/sim", "/auto", "/q", "/nobox",
+                                   r"/midi=SONGS\ONE.MID", "/nomidi")
+        self.assertFalse([c for c in res if c.startswith("midi.")])
+        shutil.copy(self.path("SONGS/ONE.MID"), song)
+        # without the card: the song read, no device, no sessions
+        res, text, log = self.wchk("W16", "/auto", "/q", "/nobox")
+        self.assertEqual(res["midi.song"][0][0], "INFO")
+        for c in ("midi.opl", "midi.opl.strm", "midi.esfm", "midi.esfm.strm"):
+            self.assertEqual(res[c][0][0], "SKIP", c)
+        self.assertEqual(res["midi.player"][0][0], "SKIP")
+        self.assertIn("pass=0 fail=0 known=0", text)
 
     def test_esswchk_no_card(self):
         """without the card or its drivers every check is skipped, and the

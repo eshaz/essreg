@@ -2,9 +2,11 @@
  * esswchk checks in Windows 98 that the drivers' fixes work on the card:
  * the VxD's reads of a moving DMA count, the Audio 1 player's positions and
  * its drain, the FM's sides on the ESFM and OPL3 MIDI devices and its rate
- * through the FM recording device, and sb16test in a DOS box on the VxD's
- * Sound Blaster 16. A recorded run adds sounds after DTMF markers, which
- * tools/wchkrec.py measures in the recording of the line out.
+ * through the FM recording device, a song played to its end through both
+ * MIDI devices and in the program for .MID files, and sb16test in a DOS box
+ * on the VxD's Sound Blaster 16. A recorded run adds sounds after DTMF
+ * markers, which tools/wchkrec.py measures in the recording of the line
+ * out.
  *
  * Usage:
  *   `esswchk [options]`
@@ -23,6 +25,9 @@
  *   /out=FILE  the report, WCHECK.TXT in esswchk's directory if left out
  *   /log=FILE  the log, ESSWCHK.LOG
  *   /nobox     no DOS box: the report gives sb16test's command line
+ *   /midi=FILE the song played to its end, the first .MID or .RMI file in
+ *              esswchk's directory if left out
+ *   /nomidi    no song
  *   /q         the window closes when the run ends
  *   /sim       made-up measures of the fixed drivers, without the card;
  *              /sim=old those of the drivers before the fixes
@@ -52,6 +57,17 @@
  * the MIDI mapper's choice, and checks that Windows kept the OPL3 device's
  * entry (opl.list).
  *
+ * The song (midi.*) plays through the OPL3 device and the ESFM device,
+ * each as short messages sent on time, as Winamp's MIDI output sends them,
+ * and as a midiStream, as Media Player plays it, while the FM recording
+ * device records the FM digitally. Every 250 ms esswchk reads ESFM.DRV's
+ * counts of the device's session (version 8): the messages the driver took
+ * and the ones it refused. A run passes when the sound lasts to the song's
+ * end, the driver took every message, and nothing was refused. The devices'
+ * sessions before esswchk ran come first, such as a player's just before,
+ * and last the song opens in the program for .MID files, whose session
+ * esswchk watches the same way; Winamp is told to stop afterwards.
+ *
  * The recorded run's markers are BADC at the start, CDAB at the end and #,
  * the sound's number in three digits, * before each sound, so that one
  * recording can hold essprobe's run too, whose markers differ. A sound
@@ -69,11 +85,13 @@
 
 #include <windows.h>
 
+#include <dos.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
 #include <math.h>
 #include <mmsystem.h>
+#include <shellapi.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,6 +101,7 @@
 
 #include "esfmlive.h"
 #include "esshw.h"
+#include "midifile.h"
 #include "midireg.h"
 #include "sbtsound.h"
 #include "vxdapi.h"
@@ -90,7 +109,7 @@
 #include "wchk.h"
 #include "winio.h"
 
-#define VERSION "1.7"
+#define VERSION "1.8"
 #define TITLE "ES1869 Windows checks"
 #define IDC_CHECK 101
 #define IDC_STEP 102
@@ -122,11 +141,11 @@ static const char usage[] =
     "drivers go in, and Windows ends for ESSCHECK in DOS and comes back "
     "for its own.\n\n"
     "Options: /go, /auto, /R, /once=file, /out=file, /log=file, /nobox, "
-    "/q, /sim, /sim=old, /base=220, /cfg=800, /novxd";
+    "/midi=file, /nomidi, /q, /sim, /sim=old, /base=220, /cfg=800, /novxd";
 
 static struct {
-  char out[144], log[144], once[144];
-  int autorun, record, nobox, quiet, sim, old;
+  char out[144], log[144], once[144], midi[144];
+  int autorun, record, nobox, quiet, sim, old, nomidi;
   int go, ask; // the whole run, from Windows; after an OK
   struct winio_opts io;
 } opt;
@@ -988,6 +1007,7 @@ static struct {
   struct wbuf b[FM_BUFS];
   int open;
   u32 frames, at;
+  u32 rate; // the rate it opened at
 } fm;
 
 // the FM recording device opened at the music DAC's rate and recording;
@@ -1011,6 +1031,7 @@ static int fm_start(void) {
   if (err)
     return (int)err;
   fm.open = 1;
+  fm.rate = f.wf.nSamplesPerSec;
   for (j = 0; !err && j < FM_BUFS; j++) {
     if (wbuf_new(&fm.b[j], FM_FRAMES * 4L))
       err = MMSYSERR_NOMEM;
@@ -1244,6 +1265,865 @@ static void check_opl3_rate(void) {
           hz, (unsigned long)secs, hz ? (hz / WCHK_FM_HZ - 1) * 1e6 : 0,
           WCHK_FM_HZ);
   res("opl.rate", hz ? WCHK_INFO : WCHK_FAIL, "%s", text);
+}
+
+// --- a song to its end
+// ----------------------------------------------------------
+
+#define SONG_LEAD_MS 500U      // the recording runs this long before a song
+#define SONG_TAIL_MS 3000U     // and after its last message
+#define SONG_MAX_BLOCKS 16000U // the recording's blocks, 22 minutes
+#define SONG_READ_MS 250U      // the driver's counts read this often
+#define SONG_E_NONE -1         // song.err: no file
+#define SONG_E_READ -2         // it can't be read
+#define SONG_E_MEM -3          // not enough memory for it
+#define SBUFS 8                // a stream's buffers
+#define SBUF_BYTES 4096U       // each
+#define SBUF_LATE_MS 15000U    // a stream this late after the song is stuck
+#define PLAYER_OPEN_MS 20000U  // the player opens a device by then
+#define PLAYER_MORE_MS 30000U  // its session ends by the song's end and this
+#define WINAMP_CLASS "Winamp v1.x"
+#define WINAMP_STOP 40047 // Winamp's Stop
+
+// the song: its file in memory and its events, which stay for the player
+static struct {
+  char path[144];
+  HGLOBAL hdata, hev;
+  u8 MF_HUGE *data;
+  struct mf_event MF_HUGE *ev;
+  u32 size;
+  struct mf_song s;
+  int err; // 0, an MF_E_*, or a SONG_E_*
+} song;
+
+// the devices' sessions as esswchk found them, before it opened anything
+static struct {
+  int ok; // ESFM.DRV 8 or later counted them
+  struct esfm_session dev[2];
+} before;
+
+// a session as ESFM.DRV 8 and up counts it, 0 for none
+static int drv_sessions(struct esfm_session *s, int *suspended) {
+  struct esfm_diag d;
+
+  if (esfm_diag_read(&d, 0) || !d.fixed || d.version < 8)
+    return 0;
+  s[0] = d.dev[0];
+  s[1] = d.dev[1];
+  if (suspended && d.suspended)
+    *suspended = 1;
+  return 1;
+}
+
+static void read_before(void) {
+  memset(&before, 0, sizeof(before));
+  before.ok = opt.sim ? !opt.old : drv_sessions(before.dev, NULL);
+}
+
+// the first .MID or .RMI file in esswchk's directory, or /midi's; 0 or -1
+static int song_find(char *path, unsigned size) {
+  static const char *const pats[] = {"*.MID", "*.RMI"};
+  struct find_t ff;
+  char spec[144], best[13];
+  int i, rc;
+
+  if (opt.midi[0]) {
+    full_path(opt.midi, path, size);
+    return access(path, 0) ? -1 : 0;
+  }
+  best[0] = 0;
+  for (i = 0; i < 2; i++) {
+    full_path(pats[i], spec, sizeof(spec));
+    for (rc = _dos_findfirst(spec, _A_NORMAL | _A_RDONLY | _A_ARCH, &ff); !rc;
+         rc = _dos_findnext(&ff))
+      if (!best[0] || strcmp(ff.name, best) < 0)
+        strcpy(best, ff.name);
+  }
+  if (!best[0])
+    return -1;
+  full_path(best, path, size);
+  return 0;
+}
+
+static void song_free(void) {
+  if (song.hev) {
+    GlobalUnlock(song.hev);
+    GlobalFree(song.hev);
+  }
+  if (song.hdata) {
+    GlobalUnlock(song.hdata);
+    GlobalFree(song.hdata);
+  }
+  song.hev = song.hdata = 0;
+  song.ev = 0;
+  song.data = 0;
+}
+
+// the song read and its events merged; 0, an MF_E_* or a SONG_E_*
+static int song_load(void) {
+  u32 at = 0;
+  long len;
+  int fd, n;
+
+  memset(&song, 0, sizeof(song));
+  song.err = SONG_E_NONE;
+  if (song_find(song.path, sizeof(song.path)))
+    return song.err;
+  song.err = SONG_E_READ;
+  fd = open(song.path, O_RDONLY | O_BINARY);
+  if (fd < 0)
+    return song.err;
+  len = filelength(fd);
+  if (len > 0 && len < 4000000L) {
+    song.hdata = GlobalAlloc(GMEM_MOVEABLE, len);
+    if (!song.hdata)
+      song.err = SONG_E_MEM;
+  }
+  if (song.hdata) {
+    song.data = (u8 MF_HUGE *)GlobalLock(song.hdata);
+    // 16 KB at a time, which never crosses a 64 KB segment
+    for (; at < (u32)len; at += n) {
+      n = read(fd, (void __far *)(song.data + at),
+               (u32)len - at > 16384 ? 16384 : (unsigned)((u32)len - at));
+      if (n <= 0)
+        break;
+    }
+  }
+  close(fd);
+  if (!song.hdata || at != (u32)len) {
+    song_free();
+    return song.err;
+  }
+  song.size = len;
+  song.err = mf_read(song.data, song.size, &song.s, 0, 0);
+  if (!song.err) {
+    song.hev = GlobalAlloc(GMEM_MOVEABLE,
+                           song.s.events * (u32)sizeof(struct mf_event));
+    if (!song.hev)
+      song.err = SONG_E_MEM;
+  }
+  if (!song.err) {
+    song.ev = (struct mf_event MF_HUGE *)GlobalLock(song.hev);
+    song.err = mf_read(song.data, song.size, &song.s, song.ev, song.s.events);
+  }
+  if (song.err)
+    song_free();
+  return song.err;
+}
+
+static const char *song_name(void) {
+  const char *slash = strrchr(song.path, '\\');
+
+  return slash ? slash + 1 : song.path;
+}
+
+// the recording of a run: its blocks' levels, and the song's notes on in
+// each, in blocks of FM_FRAMES at the rate the FM recording opened at
+static struct {
+  HGLOBAL hl, hn;
+  u8 __far *level;
+  u16 __far *notes;
+  u32 blocks, max; // blocks taken, and room
+  int next;        // the FM buffer that comes in next
+  int on;          // it records
+  double block_ms;
+} rec;
+
+static void rec_free(void) {
+  if (rec.hl) {
+    GlobalUnlock(rec.hl);
+    GlobalFree(rec.hl);
+  }
+  if (rec.hn) {
+    GlobalUnlock(rec.hn);
+    GlobalFree(rec.hn);
+  }
+  memset(&rec, 0, sizeof(rec));
+}
+
+// room for the song's length and more, its blocks counted from 0, and the
+// FM recording started; 0, or -1 with no recording (the run goes on)
+static int rec_start(u32 more_ms) {
+  u32 max;
+
+  rec_free();
+  rec.block_ms = FM_FRAMES * 1000.0 / WCHK_FM_HZ;
+  max = (u32)((song.s.ms + SONG_LEAD_MS + SONG_TAIL_MS + more_ms) /
+              rec.block_ms) +
+        2;
+  rec.max = max < SONG_MAX_BLOCKS ? max : SONG_MAX_BLOCKS;
+  rec.hl = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, rec.max);
+  rec.hn = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, rec.max * 2);
+  if (!rec.hl || !rec.hn) {
+    log_line("Not enough memory for a song's recording");
+    rec_free();
+    return -1;
+  }
+  rec.level = (u8 __far *)GlobalLock(rec.hl);
+  rec.notes = (u16 __far *)GlobalLock(rec.hn);
+  if (opt.sim)
+    return 0;
+  if (fm_start()) {
+    fm_stop();
+    return -1;
+  }
+  rec.on = 1;
+  if (fm.rate)
+    rec.block_ms = FM_FRAMES * 1000.0 / fm.rate;
+  return 0;
+}
+
+// the blocks that came in, in their order, each queued again
+static void rec_take(void) {
+  WAVEHDR FAR *h;
+  u16 n;
+
+  if (!rec.on)
+    return;
+  for (h = fm.b[rec.next].h; h->dwFlags & WHDR_DONE; h = fm.b[rec.next].h) {
+    n = (u16)(h->dwBytesRecorded / 4);
+    if (rec.blocks < rec.max)
+      rec.level[rec.blocks] = wchk_level((const s16 FAR *)h->lpData, n);
+    rec.blocks++;
+    h->dwFlags &= ~WHDR_DONE;
+    waveInAddBuffer(fm.h, h, sizeof(WAVEHDR));
+    rec.next = (rec.next + 1) % FM_BUFS;
+  }
+}
+
+static void rec_stop(void) {
+  if (rec.on) {
+    rec_take();
+    fm_stop();
+  }
+  rec.on = 0;
+}
+
+// a run of the song through a device
+struct songrun {
+  struct wchk_song w;
+  struct esfm_session s[2]; // the driver's last counts
+  int which;                // the device's: 0 ESFM, 1 OPL3
+  u32 rec0, t0;             // the recording's start, the song's
+  u32 drv_ms;               // the song's time its message count last grew
+  u32 late;                 // the latest message sent, in ms
+  u32 last_read;
+};
+
+// the driver's counts of the run's device, at the song's time now
+static void run_read(struct songrun *r, u32 now) {
+  struct esfm_session s[2];
+
+  if (opt.sim || !drv_sessions(s, &r->w.suspended))
+    return;
+  r->w.have_drv = 1;
+  if (s[r->which].msgs != r->s[r->which].msgs)
+    r->drv_ms = now;
+  r->s[0] = s[0];
+  r->s[1] = s[1];
+}
+
+// the recording, the reads and the messages, until the song's time stop;
+// 0 if the run has to stop
+static int run_wait(struct songrun *r, u32 stop) {
+  u32 now;
+
+  while ((now = timeGetTime() - r->t0) < stop) {
+    rec_take();
+    if (now - r->last_read >= SONG_READ_MS) {
+      run_read(r, now);
+      r->last_read = now;
+    }
+    if (pump())
+      return 0;
+  }
+  return 1;
+}
+
+// /sim: the song played at once, each message taken, its sound to the end
+static void run_sim(struct songrun *r) {
+  r->w.sent = song.s.msgs;
+  r->w.have_drv = !opt.old;
+  r->s[r->which].msgs = song.s.msgs;
+  r->drv_ms = song.s.ms;
+  r->w.lead_ms = SONG_LEAD_MS;
+  rec.blocks = rec.max;
+}
+
+// the song's notes on a block each, and the run's verdict and its lines
+static void run_end(struct songrun *r, const char *id, const char *what) {
+  char text[WCHK_TEXT], tid[24];
+  const struct esfm_session *s = &r->s[r->which];
+  u32 i, k;
+  int v;
+
+  for (i = 0; rec.notes && i < song.s.events; i++) {
+    u32 d = song.ev[i].data;
+    if (MF_KIND(d) == MF_MSG && (d & 0xF0) == 0x90 && (d >> 16 & 0x7F)) {
+      k = (u32)((song.ev[i].ms + r->w.lead_ms) / rec.block_ms);
+      if (k < rec.max && rec.notes[k] < 0xFFFF)
+        rec.notes[k]++;
+    }
+  }
+  r->w.level = 0;
+  if (rec.level && (rec.on || opt.sim || rec.blocks)) {
+    r->w.level = rec.level;
+    r->w.notes = rec.notes;
+    r->w.blocks = rec.blocks < rec.max ? rec.blocks : rec.max;
+    r->w.block_ms = rec.block_ms;
+    if (opt.sim)
+      for (k = 0; k < r->w.blocks; k++)
+        rec.level[k] = wchk_sim_level(rec.notes, rec.max, k, rec.block_ms);
+  }
+  r->w.song_ms = song.s.ms;
+  r->w.drv_msgs = s->msgs;
+  r->w.drv_refused = s->refused;
+  r->w.drv_first = s->first;
+  r->w.drv_first_at = s->first_at;
+  v = wchk_song(&r->w, text);
+  res(id, v, "%s", text);
+  _bprintf(tid, sizeof(tid), "%s.time", id);
+  if (r->w.have_drv)
+    res(tid, WCHK_INFO,
+        "%s; esswchk at most %lu ms late; the driver's messages to %.1f s",
+        what, (unsigned long)r->late, r->drv_ms / 1000.0);
+  else
+    res(tid, WCHK_INFO, "%s; esswchk at most %lu ms late", what,
+        (unsigned long)r->late);
+}
+
+// a long message in a buffer of its own, sent and its MOM_DONE awaited
+static UINT send_long(const struct mf_event MF_HUGE *e) {
+  HGLOBAL hh, hd;
+  MIDIHDR FAR *h;
+  u8 FAR *p;
+  u32 t0;
+  UINT rc, i, n = e->len;
+  const u8 MF_HUGE *src = song.data + (e->data & 0xFFFFFFUL);
+
+  hh = GlobalAlloc(GMEM_MOVEABLE | GMEM_SHARE | GMEM_ZEROINIT, sizeof(MIDIHDR));
+  hd = GlobalAlloc(GMEM_MOVEABLE | GMEM_SHARE, n);
+  if (!hh || !hd) {
+    if (hh)
+      GlobalFree(hh);
+    if (hd)
+      GlobalFree(hd);
+    return MMSYSERR_NOMEM;
+  }
+  h = (MIDIHDR FAR *)GlobalLock(hh);
+  p = (u8 FAR *)GlobalLock(hd);
+  i = 0;
+  if (MF_KIND(e->data) == MF_SYSEX)
+    p[i++] = 0xF0;
+  for (; i < n; i++)
+    p[i] = *src++;
+  h->lpData = (LPSTR)p;
+  h->dwBufferLength = h->dwBytesRecorded = n;
+  rc = midiOutPrepareHeader(midi, h, sizeof(MIDIHDR));
+  if (!rc) {
+    rc = midiOutLongMsg(midi, h, sizeof(MIDIHDR));
+    for (t0 = timeGetTime();
+         !rc && !(h->dwFlags & MHDR_DONE) && timeGetTime() - t0 < 1000;)
+      pump();
+    // not back in a second: the reset gives it back before it's freed,
+    // and the run counts it as MMSYSERR_ERROR
+    if (!rc && !(h->dwFlags & MHDR_DONE)) {
+      midiOutReset(midi);
+      rc = MMSYSERR_ERROR;
+    }
+    midiOutUnprepareHeader(midi, h, sizeof(MIDIHDR));
+  }
+  GlobalUnlock(hd);
+  GlobalFree(hd);
+  GlobalUnlock(hh);
+  GlobalFree(hh);
+  return rc;
+}
+
+// a run's answer of a call
+static void run_answer(struct songrun *r, UINT rc) {
+  if (rc && !r->w.refused++) {
+    r->w.first = (u16)rc;
+    r->w.first_at = r->w.sent;
+  }
+}
+
+// the song as short messages, each sent on its time, as Winamp's MIDI
+// output does, with its sysex as long messages
+static void song_short(int opl3) {
+  const char *id = opl3 ? "midi.opl" : "midi.esfm";
+  const char *what = opl3 ? OPL3_MIDI : ESFM_MIDI;
+  struct songrun r;
+  u32 i = 0, now;
+  int err;
+
+  show(IDC_STEP, opl3 ? "the song on the OPL3 device, as Winamp sends it"
+                      : "the song on the ESFM device, as Winamp sends it");
+  memset(&r, 0, sizeof(r));
+  r.which = opl3 != 0;
+  err = midi_open(opl3);
+  if (err) {
+    if (err < 0)
+      res(id, WCHK_SKIP, "no %s MIDI device%s", what,
+          opl3 ? ": ESS's ESFM.DRV, or Opl3Device=0" : "");
+    else
+      res(id, WCHK_SKIP, "the %s MIDI device is busy (MMSYSERR %d)", what, err);
+    return;
+  }
+  rec_start(0);
+  r.rec0 = timeGetTime();
+  r.t0 = r.rec0 + SONG_LEAD_MS;
+  r.w.lead_ms = SONG_LEAD_MS;
+  if (opt.sim) {
+    run_sim(&r);
+  } else {
+    while (rec_take(), timeGetTime() - r.rec0 < SONG_LEAD_MS)
+      if (pump())
+        break;
+    r.t0 = timeGetTime();
+    r.w.lead_ms = r.t0 - r.rec0;
+    while (!stop_now && i < song.s.events) {
+      now = timeGetTime() - r.t0;
+      for (; i < song.s.events && song.ev[i].ms <= now; i++) {
+        const struct mf_event MF_HUGE *e = &song.ev[i];
+        u8 kind = MF_KIND(e->data);
+        if (now - e->ms > r.late)
+          r.late = now - e->ms;
+        if (kind == MF_MSG) {
+          r.w.sent++;
+          run_answer(&r, midiOutShortMsg(midi, e->data));
+        } else if (kind == MF_SYSEX || kind == MF_RAW) {
+          run_answer(&r, send_long(e));
+        }
+      }
+      rec_take();
+      if (now - r.last_read >= SONG_READ_MS) {
+        run_read(&r, now);
+        r.last_read = now;
+      }
+      pump();
+    }
+    if (!stop_now)
+      run_wait(&r, song.s.ms + SONG_TAIL_MS);
+    // the session's counts, before the close's own messages
+    run_read(&r, timeGetTime() - r.t0);
+  }
+  midi_close();
+  rec_stop();
+  if (!stop_now)
+    run_end(&r, id, "short messages, as Winamp sends them");
+}
+
+// the midiStream functions, 16-bit MMSYSTEM's of Windows 95 and later,
+// with Windows 95's MIDIHDR
+typedef UINT(FAR PASCAL *MS_OPEN)(UINT FAR *, UINT FAR *, DWORD, DWORD, DWORD,
+                                  DWORD);
+typedef UINT(FAR PASCAL *MS_ONE)(UINT);
+typedef UINT(FAR PASCAL *MS_PROP)(UINT, LPBYTE, DWORD);
+typedef UINT(FAR PASCAL *MS_OUT)(UINT, LPMIDIHDR, UINT);
+struct mhdr95 {
+  LPSTR lpData;
+  DWORD dwBufferLength, dwBytesRecorded, dwUser, dwFlags;
+  struct mhdr95 FAR *lpNext;
+  DWORD reserved, dwOffset, dwReserved[8];
+};
+#define MIDIPROP_SET 0x80000000UL
+#define MIDIPROP_TIMEDIV 0x00000001UL
+#define MEVT_F_LONG 0x80000000UL
+
+static struct {
+  MS_OPEN open;
+  MS_ONE close, restart, stop;
+  MS_PROP prop;
+  MS_OUT out;
+} ms;
+
+static int ms_find(void) {
+  HMODULE m = GetModuleHandle("MMSYSTEM");
+
+  if (!m)
+    return -1;
+  ms.open = (MS_OPEN)GetProcAddress(m, "MIDISTREAMOPEN");
+  ms.close = (MS_ONE)GetProcAddress(m, "MIDISTREAMCLOSE");
+  ms.restart = (MS_ONE)GetProcAddress(m, "MIDISTREAMRESTART");
+  ms.stop = (MS_ONE)GetProcAddress(m, "MIDISTREAMSTOP");
+  ms.prop = (MS_PROP)GetProcAddress(m, "MIDISTREAMPROPERTY");
+  ms.out = (MS_OUT)GetProcAddress(m, "MIDISTREAMOUT");
+  return ms.open && ms.close && ms.restart && ms.stop && ms.prop && ms.out ? 0
+                                                                           : -1;
+}
+
+static struct {
+  HGLOBAL hh, hd;
+  struct mhdr95 FAR *h;
+  int queued;
+} sb[SBUFS];
+
+static void sb_free(void) {
+  int j;
+
+  for (j = 0; j < SBUFS; j++) {
+    if (sb[j].hd) {
+      GlobalUnlock(sb[j].hd);
+      GlobalFree(sb[j].hd);
+    }
+    if (sb[j].hh) {
+      GlobalUnlock(sb[j].hh);
+      GlobalFree(sb[j].hh);
+    }
+  }
+  memset(sb, 0, sizeof(sb));
+}
+
+static int sb_new(void) {
+  int j;
+
+  memset(sb, 0, sizeof(sb));
+  for (j = 0; j < SBUFS; j++) {
+    sb[j].hh = GlobalAlloc(GMEM_MOVEABLE | GMEM_SHARE | GMEM_ZEROINIT,
+                           sizeof(struct mhdr95));
+    sb[j].hd = GlobalAlloc(GMEM_MOVEABLE | GMEM_SHARE, SBUF_BYTES);
+    if (!sb[j].hh || !sb[j].hd) {
+      sb_free();
+      return -1;
+    }
+    sb[j].h = (struct mhdr95 FAR *)GlobalLock(sb[j].hh);
+    sb[j].h->lpData = (LPSTR)GlobalLock(sb[j].hd);
+    sb[j].h->dwBufferLength = SBUF_BYTES;
+  }
+  return 0;
+}
+
+// the song's events from i on into a buffer as MIDIEVENTs, delta ticks
+// from *tick, a long one padded to a DWORD; the next event, and its short
+// messages counted in *sent. A sysex too long for a buffer is left out
+static u32 sb_fill(struct mhdr95 FAR *h, u32 i, u32 *tick, u32 *sent) {
+  u8 FAR *p = (u8 FAR *)h->lpData;
+  u32 used = 0, need;
+
+  for (; i < song.s.events; i++) {
+    const struct mf_event MF_HUGE *e = &song.ev[i];
+    u8 kind = MF_KIND(e->data);
+    DWORD FAR *w = (DWORD FAR *)(p + used);
+    need =
+        kind == MF_SYSEX || kind == MF_RAW ? 12 + ((e->len + 3UL) & ~3UL) : 12;
+    if (need > SBUF_BYTES)
+      continue;
+    if (used + need > SBUF_BYTES)
+      break;
+    w[0] = e->tick - *tick;
+    w[1] = 0;
+    if (kind == MF_MSG || kind == MF_TEMPO) {
+      w[2] = e->data; // MEVT_SHORTMSG's or MEVT_TEMPO's dwEvent
+      if (kind == MF_MSG)
+        (*sent)++;
+    } else {
+      const u8 MF_HUGE *src = song.data + (e->data & 0xFFFFFFUL);
+      u8 FAR *q = (u8 FAR *)(w + 3);
+      u16 k = 0;
+      w[2] = MEVT_F_LONG | e->len;
+      if (kind == MF_SYSEX)
+        q[k++] = 0xF0;
+      for (; k < e->len; k++)
+        q[k] = *src++;
+      for (; k & 3; k++)
+        q[k] = 0;
+    }
+    *tick = e->tick;
+    used += need;
+  }
+  h->dwBytesRecorded = used;
+  return i;
+}
+
+// the song as a midiStream, as Media Player plays it: MMSYSTEM sends the
+// driver its messages on time
+static void song_stream(int opl3) {
+  const char *id = opl3 ? "midi.opl.strm" : "midi.esfm.strm";
+  const char *what = opl3 ? OPL3_MIDI : ESFM_MIDI;
+  struct {
+    DWORD cb, div;
+  } td;
+  struct songrun r;
+  u32 i = 0, tick = 0, now;
+  UINT hms = 0, rc, hsize = sizeof(struct mhdr95);
+  UINT dev;
+  int j, d;
+
+  show(IDC_STEP, opl3
+                     ? "the song on the OPL3 device, as Media Player plays it"
+                     : "the song on the ESFM device, as Media Player plays it");
+  memset(&r, 0, sizeof(r));
+  r.which = opl3 != 0;
+  r.w.stream = 1;
+  d = opt.sim ? 0 : find_midi(opl3 ? OPL3_MIDI : ESFM_MIDI);
+  if (opt.sim && opl3 && opt.old)
+    d = -1;
+  if (d < 0) {
+    res(id, WCHK_SKIP, "no %s MIDI device%s", what,
+        opl3 ? ": ESS's ESFM.DRV, or Opl3Device=0" : "");
+    return;
+  }
+  if (opt.sim) {
+    rec_start(0);
+    run_sim(&r);
+    r.w.bufs = r.w.bufs_back = song.s.events / (SBUF_BYTES / 12) + 1;
+    r.w.took_ms = song.s.ms;
+    run_end(&r, id, "a midiStream, as Media Player plays it");
+    return;
+  }
+  if (ms_find()) {
+    res(id, WCHK_SKIP, "MMSYSTEM has no midiStream functions");
+    return;
+  }
+  if (sb_new()) {
+    res(id, WCHK_SKIP, "not enough memory for the stream's buffers");
+    return;
+  }
+  dev = (UINT)d;
+  rc = ms.open(&hms, &dev, 1, 0, 0, CALLBACK_NULL);
+  if (rc) {
+    sb_free();
+    res(id, rc == MMSYSERR_ALLOCATED ? WCHK_SKIP : WCHK_FAIL,
+        "midiStreamOpen of the %s device: MMSYSERR %u", what, rc);
+    return;
+  }
+  td.cb = sizeof(td);
+  td.div = song.s.division;
+  rc = ms.prop(hms, (LPBYTE)&td, MIDIPROP_SET | MIDIPROP_TIMEDIV);
+  for (j = 0; !rc && j < SBUFS; j++) {
+    rc = midiOutPrepareHeader((HMIDIOUT)hms, (LPMIDIHDR)sb[j].h, hsize);
+    if (rc == MMSYSERR_INVALPARAM && j == 0) {
+      hsize = sizeof(MIDIHDR); // an MMSYSTEM that knows only 3.1's
+      rc = midiOutPrepareHeader((HMIDIOUT)hms, (LPMIDIHDR)sb[j].h, hsize);
+    }
+  }
+  if (rc) {
+    for (j = 0; j < SBUFS; j++)
+      if (sb[j].h->dwFlags & MHDR_PREPARED)
+        midiOutUnprepareHeader((HMIDIOUT)hms, (LPMIDIHDR)sb[j].h, hsize);
+    ms.close(hms);
+    sb_free();
+    res(id, WCHK_FAIL, "the stream's time division or buffers: MMSYSERR %u",
+        rc);
+    return;
+  }
+  rec_start(SBUF_LATE_MS);
+  r.rec0 = timeGetTime();
+  while (rec_take(), timeGetTime() - r.rec0 < SONG_LEAD_MS)
+    if (pump())
+      break;
+  // every buffer queued, then the stream started
+  for (j = 0; j < SBUFS && i < song.s.events; j++) {
+    i = sb_fill(sb[j].h, i, &tick, &r.w.sent);
+    rc = ms.out(hms, (LPMIDIHDR)sb[j].h, hsize);
+    run_answer(&r, rc);
+    if (!rc) {
+      sb[j].queued = 1;
+      r.w.bufs++;
+    }
+  }
+  r.t0 = timeGetTime();
+  r.w.lead_ms = r.t0 - r.rec0;
+  run_answer(&r, ms.restart(hms));
+  while (!stop_now && r.w.bufs_back < r.w.bufs) {
+    now = timeGetTime() - r.t0;
+    for (j = 0; j < SBUFS; j++)
+      if (sb[j].queued && (sb[j].h->dwFlags & MHDR_DONE)) {
+        sb[j].queued = 0;
+        r.w.bufs_back++;
+        r.w.took_ms = now;
+        if (i < song.s.events) {
+          sb[j].h->dwFlags &= ~MHDR_DONE;
+          i = sb_fill(sb[j].h, i, &tick, &r.w.sent);
+          rc = ms.out(hms, (LPMIDIHDR)sb[j].h, hsize);
+          run_answer(&r, rc);
+          if (!rc) {
+            sb[j].queued = 1;
+            r.w.bufs++;
+          }
+        }
+      }
+    rec_take();
+    if (now - r.last_read >= SONG_READ_MS) {
+      run_read(&r, now);
+      r.last_read = now;
+    }
+    if (now > song.s.ms + SBUF_LATE_MS || pump())
+      break;
+  }
+  if (!stop_now)
+    run_wait(&r, (r.w.took_ms > song.s.ms ? r.w.took_ms : song.s.ms) +
+                     SONG_TAIL_MS);
+  run_read(&r, timeGetTime() - r.t0);
+  ms.stop(hms);
+  for (j = 0; j < SBUFS; j++)
+    midiOutUnprepareHeader((HMIDIOUT)hms, (LPMIDIHDR)sb[j].h, hsize);
+  ms.close(hms);
+  sb_free();
+  rec_stop();
+  if (!stop_now)
+    run_end(&r, id, "a midiStream, as Media Player plays it");
+}
+
+static void check_songs(void) {
+  char text[WCHK_TEXT];
+  int err;
+
+  show(IDC_STEP, "the song");
+  if (before.ok) {
+    esfm_session_text(&before.dev[0], "ESFM device", text, sizeof(text));
+    res("midi.esfm.before", WCHK_INFO, "%s", text);
+    esfm_session_text(&before.dev[1], "OPL3 device", text, sizeof(text));
+    res("midi.opl.before", WCHK_INFO, "%s", text);
+  } else {
+    res("midi.before", WCHK_INFO,
+        "ESFM.DRV isn't the fixed one 8 or later: no sessions counted");
+  }
+  err = song_load();
+  if (err == SONG_E_NONE) {
+    res("midi.song", WCHK_SKIP,
+        "no .MID or .RMI file in esswchk's directory, and no /midi=");
+    return;
+  }
+  if (err) {
+    res("midi.song", WCHK_SKIP, "%.100s: %s", song.path,
+        err == SONG_E_READ  ? "can't be read"
+        : err == SONG_E_MEM ? "not enough memory"
+                            : mf_error(err));
+    return;
+  }
+  res("midi.song", WCHK_INFO,
+      "%.60s: format %u, %u tracks, %lu messages, %lu notes on, %lu sysex, "
+      "%.1f s",
+      song_name(), song.s.format, song.s.tracks, (unsigned long)song.s.msgs,
+      (unsigned long)song.s.notes, (unsigned long)song.s.sysex,
+      song.s.ms / 1000.0);
+  if (!stop_now)
+    song_short(1);
+  if (!stop_now)
+    song_stream(1);
+  if (!stop_now)
+    song_short(0);
+  if (!stop_now)
+    song_stream(0);
+  rec_free();
+}
+
+// Winamp told to stop, so that its MIDI device closes
+static void winamp_stop(void) {
+  HWND w = FindWindow(WINAMP_CLASS, NULL);
+
+  if (w)
+    PostMessage(w, WM_COMMAND, WINAMP_STOP, 0);
+}
+
+// the song opened in the program for .MID files: the session it starts on
+// the ESFM or the OPL3 device, watched as esswchk's own runs are, from the
+// device's first message, the song's start
+static void check_player(void) {
+  const char *id = "midi.player";
+  char text[WCHK_TEXT];
+  struct esfm_session s0[2], s[2];
+  struct songrun r;
+  HINSTANCE h;
+  u32 t_open, t_first = 0, now, last = 0;
+  int which = -1, i, v;
+
+  section("player", "the song in the program for .MID files");
+  if (song.err || !song.ev) {
+    res(id, WCHK_SKIP, "no song");
+    return;
+  }
+  if (opt.sim) {
+    res(id, WCHK_SKIP, "/sim: no program plays %.60s", song_name());
+    return;
+  }
+  if (!drv_sessions(s0, NULL)) {
+    res(id, WCHK_SKIP,
+        "ESFM.DRV isn't the fixed one 8 or later: no sessions counted");
+    return;
+  }
+  show(IDC_STEP, "the song in the program for .MID files");
+  memset(&r, 0, sizeof(r));
+  rec_start(PLAYER_OPEN_MS + PLAYER_MORE_MS);
+  r.rec0 = timeGetTime();
+  h = ShellExecute(dlg, "open", song.path, NULL, NULL, SW_SHOWMINNOACTIVE);
+  if ((UINT)h <= 32) {
+    rec_stop();
+    rec_free();
+    res(id, WCHK_SKIP, "no program opens %.60s (error %u)", song_name(),
+        (UINT)h);
+    return;
+  }
+  t_open = timeGetTime();
+  for (;;) {
+    now = timeGetTime();
+    rec_take();
+    if (now - last >= 100 && drv_sessions(s, &r.w.suspended)) {
+      last = now;
+      for (i = 0; which < 0 && i < 2; i++)
+        if (s[i].opens != s0[i].opens)
+          which = i;
+      if (which >= 0) {
+        r.which = which;
+        if (s[which].msgs && !t_first)
+          t_first = now;
+        if (s[which].msgs != r.s[which].msgs)
+          r.drv_ms = now - t_first;
+        r.s[0] = s[0];
+        r.s[1] = s[1];
+        if (s[which].closes != s0[which].closes)
+          break; // its session ended
+      }
+    }
+    if (which < 0 && now - t_open > PLAYER_OPEN_MS)
+      break;
+    if (t_first && now - t_first > song.s.ms + PLAYER_MORE_MS)
+      break;
+    if (!t_first && now - t_open > PLAYER_OPEN_MS + PLAYER_MORE_MS)
+      break;
+    if (pump())
+      break;
+  }
+  winamp_stop();
+  rec_stop();
+  if (stop_now) {
+    rec_free();
+    return;
+  }
+  if (which < 0) {
+    rec_free();
+    res(id, WCHK_INFO,
+        "the program for .MID files opened neither the ESFM nor the OPL3 "
+        "device in %u s: it plays elsewhere",
+        PLAYER_OPEN_MS / 1000);
+    return;
+  }
+  r.w.have_drv = 1;
+  r.w.lead_ms = t_first ? t_first - r.rec0 : 0;
+  r.w.drv_msgs = r.s[which].msgs;
+  r.w.drv_refused = r.s[which].refused;
+  r.w.drv_first = r.s[which].first;
+  r.w.drv_first_at = r.s[which].first_at;
+  r.w.song_ms = song.s.ms;
+  for (i = 0; (u32)i < song.s.events; i++) {
+    u32 d = song.ev[i].data, k;
+    if (MF_KIND(d) == MF_MSG && (d & 0xF0) == 0x90 && (d >> 16 & 0x7F)) {
+      k = (u32)((song.ev[i].ms + r.w.lead_ms) / rec.block_ms);
+      if (rec.notes && k < rec.max && rec.notes[k] < 0xFFFF)
+        rec.notes[k]++;
+    }
+  }
+  if (rec.level && rec.blocks) {
+    r.w.level = rec.level;
+    r.w.notes = rec.notes;
+    r.w.blocks = rec.blocks < rec.max ? rec.blocks : rec.max;
+    r.w.block_ms = rec.block_ms;
+  }
+  v = wchk_player(&r.w, t_first ? r.drv_ms : 0, text);
+  rec_free();
+  res(id, v, "the %s device: %s", which ? "OPL3" : "ESFM", text);
 }
 
 // --- a recorded run
@@ -1625,9 +2505,12 @@ static void run_all(void) {
   put("esswchk %s: the drivers' fixes on the ES1869, in Windows", VERSION);
   put("Send this file back, with the recording of a recorded run. Each line");
   put("is a check: PASS, FAIL, KNOWN (a known difference), INFO, SKIP.");
-  put("options:%s%s%s%s", opt.autorun ? " /auto" : "", opt.record ? " /R" : "",
-      opt.sim ? (opt.old ? " /sim=old" : " /sim") : "",
-      opt.nobox ? " /nobox" : "");
+  put("options:%s%s%s%s%s%.60s", opt.autorun ? " /auto" : "",
+      opt.record ? " /R" : "", opt.sim ? (opt.old ? " /sim=old" : " /sim") : "",
+      opt.nobox ? " /nobox" : "", opt.nomidi ? " /nomidi" : "",
+      opt.midi[0] ? " /midi=" : "");
+  if (opt.midi[0])
+    put("the song: %.120s", opt.midi);
   check_env();
   if (!stop_now) {
     section("vxd", "VxD 0004's reads of a moving count");
@@ -1655,10 +2538,18 @@ static void run_all(void) {
     check_fm_rate();
   if (!stop_now)
     check_opl3_rate();
+  if (!stop_now && !opt.nomidi) {
+    section("midi", "a song through each MIDI device to its end");
+    check_songs();
+  }
   if (!stop_now && opt.record)
     check_sounds();
   if (!stop_now)
     check_box();
+  if (!stop_now && !opt.nomidi)
+    check_player();
+  song_free();
+  rec_free();
   timeEndPeriod(1);
   running = 0;
 }
@@ -1729,6 +2620,10 @@ static int parse(LPSTR p) {
       opt.record = 1;
     else if (!strcmp(word + 1, "nobox"))
       opt.nobox = 1;
+    else if (!strcmp(word + 1, "nomidi"))
+      opt.nomidi = 1;
+    else if (!strcmp(word + 1, "midi") && arg && *arg)
+      strncpy(opt.midi, arg, sizeof(opt.midi) - 1);
     else if (!strcmp(word + 1, "q"))
       opt.quiet = 1;
     else if (!strcmp(word + 1, "go"))
@@ -1810,10 +2705,11 @@ static int whole_run(void) {
     dir[n - 1] = 0;
   if (opt.ask &&
       MessageBox(0,
-                 "All the checks, about 25 minutes: the drivers in this "
-                 "folder are installed, and Windows ends for the checks in "
-                 "DOS and comes back for its own. Start the recorder on the "
-                 "line out first.",
+                 "All the checks, about 25 minutes and five times a song's "
+                 "length with a .MID file in this folder: the drivers in "
+                 "this folder are installed, and Windows ends for the checks "
+                 "in DOS and comes back for its own. Start the recorder on "
+                 "the line out first.",
                  TITLE, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK) {
     log_line("The whole run: not started");
     return 1;
@@ -1869,8 +2765,8 @@ int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show_) {
     ;
   if (parse(cmdline) < 0) {
     log_line("A bad command line; the options are /go, /auto, /R, /once=, "
-             "/out=, /log=, /nobox, /q, /sim, /sim=old, /base=, /cfg=, "
-             "/novxd");
+             "/out=, /log=, /nobox, /midi=, /nomidi, /q, /sim, /sim=old, "
+             "/base=, /cfg=, /novxd");
     if (!opt.quiet && !opt.autorun)
       MessageBox(0, usage, TITLE, MB_OK | MB_ICONINFORMATION);
     once_done();
@@ -1897,6 +2793,8 @@ int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show_) {
   once_done();
   if (err < 0 && !opt.sim)
     log_line("No ES1869 answers: the checks of the devices go on");
+  // the devices' sessions before esswchk opens any, such as a player's
+  read_before();
   _bprintf(text, sizeof(text), "esswchk %s started:%s%s%s", VERSION,
            opt.autorun ? " /auto" : "", opt.record ? " /R" : "",
            opt.sim ? " /sim" : "");

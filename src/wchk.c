@@ -294,6 +294,161 @@ int wchk_sbt_verdict(const struct wchk_sbt *s, char *text) {
   return s->fail ? WCHK_FAIL : WCHK_PASS;
 }
 
+// --- a song played to its end ------------------------------------------------
+
+u8 wchk_level(const s16 *pcm, u16 frames) {
+  double ss = 0, db;
+  u16 i;
+
+  for (i = 0; i < 2 * frames; i++)
+    ss += (double)pcm[i] * pcm[i];
+  if (!frames || ss < 0.5)
+    return WCHK_SILENT;
+  db = -10 * log10(ss / (2.0 * frames) / (32768.0 * 32768.0));
+  if (db < 0)
+    db = 0;
+  if (db > 254)
+    db = 254;
+  return (u8)(db + 0.5);
+}
+
+// a silence of n blocks with notes on in it: does it stop the song
+static int gap(const struct wchk_song *s, long n, u32 notes) {
+  return n * s->block_ms >= WCHK_GAP_MS && notes >= WCHK_GAP_NOTES;
+}
+
+u32 wchk_song_gap(const struct wchk_song *s, long *from, long *to,
+                  long *heard) {
+  long k, run = -1;
+  u32 notes = 0, found = 0;
+
+  *from = *to = *heard = -1;
+  for (k = 0; s->level && k < (long)s->blocks; k++) {
+    if (s->level[k] < WCHK_QUIET) {
+      if (run >= 0 && *from < 0 && gap(s, k - run, notes)) {
+        *from = run;
+        *to = k - 1;
+        found = notes;
+      }
+      *heard = k;
+      run = -1;
+    } else {
+      if (run < 0) {
+        run = k;
+        notes = 0;
+      }
+      notes += s->notes[k];
+    }
+  }
+  if (run >= 0 && *from < 0 && gap(s, k - run, notes)) {
+    *from = run;
+    *to = k - 1;
+    found = notes;
+  }
+  return found;
+}
+
+// block k's start in the song, in seconds
+static double block_s(const struct wchk_song *s, long k) {
+  return (k * s->block_ms - s->lead_ms) / 1000;
+}
+
+// what the recording heard, into text; 1 if the sound stopped early
+static int heard_text(const struct wchk_song *s, char *text, unsigned *n) {
+  long from, to, heard;
+  u32 notes = wchk_song_gap(s, &from, &to, &heard);
+  double song = s->song_ms / 1000.0;
+
+  if (!s->level) {
+    *n += sprintf(text + *n, "not recorded");
+    return 0;
+  }
+  if (heard < 0) {
+    *n += sprintf(text + *n, "no sound at all in %.1f s", song);
+    return 1;
+  }
+  if (from >= 0) {
+    *n += sprintf(text + *n,
+                  "silent %.1f to %.1f s of %.1f s while %lu "
+                  "notes came",
+                  block_s(s, from), block_s(s, to + 1), song,
+                  (unsigned long)notes);
+    return 1;
+  }
+  *n += sprintf(text + *n, "the sound to %.1f s of %.1f s",
+                block_s(s, heard + 1), song);
+  return 0;
+}
+
+// the driver's counts after the session, into text; 1 if they show a
+// failure
+static int drv_text(const struct wchk_song *s, int compare, char *text,
+                    unsigned *n) {
+  int fail = 0;
+
+  if (!s->have_drv) {
+    *n += sprintf(text + *n, "; the driver counts nothing (before version 8)");
+    return 0;
+  }
+  *n += sprintf(text + *n, "; the driver took %lu", (unsigned long)s->drv_msgs);
+  if (compare && s->drv_msgs != s->sent)
+    fail = 1;
+  if (s->drv_refused) {
+    *n += sprintf(text + *n, ", refused %lu from message %lu (error %u)",
+                  (unsigned long)s->drv_refused, (unsigned long)s->drv_first_at,
+                  s->drv_first);
+    fail = 1;
+  } else {
+    *n += sprintf(text + *n, ", refused none");
+  }
+  if (s->suspended) {
+    *n += sprintf(text + *n, "; suspended");
+    fail = 1;
+  }
+  return fail;
+}
+
+int wchk_song(const struct wchk_song *s, char *text) {
+  unsigned n = 0;
+  int fail = heard_text(s, text, &n);
+
+  n += sprintf(text + n, "; %lu sent", (unsigned long)s->sent);
+  if (s->refused) {
+    n += sprintf(text + n, ", %lu refused from message %lu (error %u)",
+                 (unsigned long)s->refused, (unsigned long)s->first_at,
+                 s->first);
+    fail = 1;
+  }
+  fail |= drv_text(s, 1, text, &n);
+  if (s->stream) {
+    n += sprintf(text + n, "; %lu of %lu buffers back",
+                 (unsigned long)s->bufs_back, (unsigned long)s->bufs);
+    if (s->bufs_back == s->bufs)
+      sprintf(text + n, " in %.1f s", s->took_ms / 1000.0);
+    else
+      fail = 1;
+  }
+  return fail ? WCHK_FAIL : WCHK_PASS;
+}
+
+int wchk_player(const struct wchk_song *s, u32 msgs_ms, char *text) {
+  unsigned n = 0;
+  int fail = 0;
+
+  if (msgs_ms + WCHK_LATE_MS < s->song_ms) {
+    n += sprintf(text, "its messages stopped at %.1f s of %.1f s",
+                 msgs_ms / 1000.0, s->song_ms / 1000.0);
+    fail = 1;
+  } else {
+    n += sprintf(text, "its messages to %.1f s of %.1f s", msgs_ms / 1000.0,
+                 s->song_ms / 1000.0);
+  }
+  fail |= drv_text(s, 0, text, &n);
+  n += sprintf(text + n, "; ");
+  fail |= heard_text(s, text, &n);
+  return fail ? WCHK_FAIL : WCHK_PASS;
+}
+
 // --- /sim --------------------------------------------------------------------
 
 u16 wchk_sim_count(u32 us, double rate, u16 ring, u32 i, int old) {
@@ -312,6 +467,15 @@ u32 wchk_sim_pos(u32 us, double bytes_per_ms, u32 i, int old) {
 }
 
 u32 wchk_sim_drain(int run, int old) { return (old ? 468 : 531) + run; }
+
+u8 wchk_sim_level(const u16 *notes, u32 blocks, u32 k, double block_ms) {
+  u32 back = (u32)(2000 / block_ms), j;
+
+  for (j = k >= back ? k - back : 0; j <= k && j < blocks; j++)
+    if (notes[j])
+      return 30;
+  return WCHK_SILENT;
+}
 
 void wchk_sim_fm(s16 *pcm, u16 frames, u32 at, char side, int old) {
   u16 i;

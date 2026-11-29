@@ -1152,6 +1152,11 @@ class ESFMEmu:
         if st["version"] >= 7:                  # Opl3Headroom, MpcSongs
             names = ("opl3_att", "mpc_drops")
             st.update(zip(names, struct.unpack_from("<2H", dgroup, at + 582)))
+        if st["version"] >= 8:                  # each device's session
+            names = ("msgs", "notes", "longs", "first_at", "last", "resets",
+                     "refused", "first", "opens", "closes", "flags")
+            st["dev"] = [dict(zip(names, struct.unpack_from(
+                "<5I6H", dgroup, at + 586 + 32 * d))) for d in range(2)]
         return st
 
     def pedals(self):

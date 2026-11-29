@@ -38,3 +38,9 @@ notes go, a level without the expression, a carrier's level kept from the
 last instrument, and the base-level copies playing. A song added to
 `third_party/windows_midi` plays in `SongTest`, and a song that holds two
 arrangements goes into `TWO` in the test.
+
+`tests/test_midifile.py` checks `src/midifile.c` against the suite's reader
+of a song, `read_smf` of `tests/midiref.py`: every song of
+`third_party/windows_midi` gives the same messages at the same times, in the
+same order. esswchk plays a song with it on the card, through both devices,
+to its end ([ESSWCHK.md](ESSWCHK.md#what-it-checks)).

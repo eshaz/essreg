@@ -192,7 +192,11 @@ between the three port writes of a register. Messages still queued for a
 program that has closed the device are dropped. Close and power suspend key
 off every voice and lift every sustain pedal. At the end of the data
 segment, a small block of counters that starts with `ESFMFIX` is there for
-essctl to read.
+essctl to read. From version 8 it counts each device's session from its open
+on, the messages, the notes on, the long messages and resets, and the
+messages the driver refused with the first one's error, which essctl shows
+and esswchk reads while a song plays to its end
+([ESSWCHK.md](ESSWCHK.md#what-it-checks)).
 
 In [`src/esfm/esfmped.asm`](../src/esfm/esfmped.asm), a program change first
 lets go of the channel's sustain pedal, as controller 64 with a value of 0

@@ -18,7 +18,8 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   Sound Blaster 16, which the tests also run on the host), `essp`
   (essprobe's cases of the bare chip, also run on the host), `tears` (the
   torn readings of a DMA count, for sb16test, essprobe and esswchk), `wchk`
-  (esswchk's measures and verdicts, also run on the host), `sbtsound` (the
+  (esswchk's measures and verdicts, also run on the host), `midifile` (the
+  standard MIDI files that esswchk plays to their end), `sbtsound` (the
   tones and DTMF markers of the recorded runs), `dosplat` (the DOS programs'
   clock, interrupt, report and crash-safe files) and `piix4` (the Intel
   PIIX4's Type F DMA registers, read for the machine lines of essprobe and
@@ -358,6 +359,10 @@ tools/wineshot.sh run ess3d.exe /sim tray
     refuses it. A program waits for its buffers.
   * DOS calls ask for their errors back (INT 21h 716Ch and 6C00h with BX bit
     13), so that no critical error box appears at open.
+  * `fix_count` counts each device's session at `modMessage`'s one return
+    (`.ret` in `esfmfix.asm`, `fix_dev` in the status block), which esswchk
+    reads while a song plays to its end, so every answer leaves through it.
+    `SessionTest` in `tests/test_esfmdrv.py` checks the counts.
   * The OPL3 device (`esfmopl.asm`) has the chip from its open while
     `OPL_HAS` is set in `DEV_OPL_READY`: it opens into an OPL3's reset state
     (`opl_claim`), its program may write the chip itself, and its General
@@ -405,7 +410,7 @@ tools/wineshot.sh run ess3d.exe /sim tray
     summed so that no byte overflows (`opl_level`).
 * **The status block** (`esfmfixd.asm`, found by `ESFMFIX`) is read by
   essctl at fixed offsets (`src/win/esfmlive.c`). A change to its layout
-  bumps `fix_version`, and the next version is 8.
+  bumps `fix_version`, and the next version is 9.
 * **ES1869.DRV's status** (`es_status` in `src/es1869/fixdata.asm`, found by
   `ESDRVFIX`, the player's block and the FM recording device's) is read by
   essctl (`src/wavestat.c` and `src/win/wavelive.c`). A change to its layout

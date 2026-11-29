@@ -38,6 +38,10 @@ compatibility mode with Freedoom's GENMIDI instruments
 Opl3DriverTest: ESFMOPL3.DRV, the OPL3 device as a MIDI driver of its own
 for the Multimedia control panel, loaded in the emulator next to ESFM.DRV
 (src/esfm/esfmopl3.asm).
+
+SessionTest: each device's counts of its session in the status block
+(src/esfm/esfmfix.asm, fix_count), which esswchk reads while a song plays:
+what a program sent the device since its open, and the driver's refusals.
 """
 
 import math
@@ -630,8 +634,9 @@ class SustainTest(unittest.TestCase):
 
     def test_status_block_version(self):
         # 3 was an earlier build's pedal times, 4 added the settings, 5
-        # the OPL3 device, 6 its bank file
-        self.assertEqual(self.emu("fixed").fix_state()["version"], 7)
+        # the OPL3 device, 6 its bank file, 7 its headroom and MpcSongs, 8
+        # each device's counts of its session
+        self.assertEqual(self.emu("fixed").fix_state()["version"], 8)
 
 
 # General MIDI (esfmgm.asm): device fields, esfmdev.inc
@@ -2654,6 +2659,17 @@ class Opl3DriverTest(unittest.TestCase):
             self.assertEqual(len([r for r in e.int_reads
                                   if r[2] == key]), 2, key)
 
+    def test_session_counts(self):
+        # ESFM.DRV counts the messages this driver passes on as device 1's
+        e = self.pair()
+        self.assertEqual(e.opl3_open(), 0)
+        self.assertEqual(e.opl3_data(0x7F3C90), 0)
+        self.assertEqual(e.opl3_data(0x003C90), 0)
+        self.assertEqual(e.opl3_close(), 0)
+        self.assertEqual([(d["opens"], d["closes"], d["msgs"], d["notes"])
+                          for d in e.fix_state()["dev"]],
+                         [(0, 0, 0, 0), (1, 1, 2, 1)])
+
     def test_settings_box(self):
         # the Multimedia control panel's Settings button: ESFMCFG.DLL's
         # box for device 1, as ESFM.DRV opens it for device 0
@@ -2677,6 +2693,81 @@ class Opl3DriverTest(unittest.TestCase):
         for msg in (DRV_QUERYCONFIGURE, DRV_CONFIGURE):
             self.assertEqual(e.opl3_driverproc(msg, 0x2345), 0)
         self.assertEqual((e.file_lookups, e.cfg_calls), ([], []))
+
+
+class SessionTest(unittest.TestCase):
+    """each device's counts of its session (status block version 8,
+    src/esfm/esfmfix.asm): MODM_OPEN starts them at 0, every MODM_DATA,
+    MODM_LONGDATA and MODM_RESET counts with the answer it got, and they
+    stay after the close until the next open"""
+
+    SONG = [0x643C90, 0x003C90, 0x403C80, cc(0, 7, 100), 0x0005C0]
+
+    def emu(self, device=0, which="fixed"):
+        e = ESFMEmu(builds()[which])
+        self.assertEqual(e.driverproc(DRV_ENABLE) & 0xFFFF, 1)
+        e.open(device=device)
+        return e
+
+    def dev(self, e, device=0):
+        return e.fix_state()["dev"][device]
+
+    def test_a_session(self):
+        for device in (0, 1):
+            with self.subTest(device=device):
+                e = self.emu(device)
+                self.assertEqual(self.dev(e, device)["flags"], 1)
+                for m in self.SONG:
+                    self.assertEqual(e.data(m), 0)
+                self.assertEqual(e.longdata(GM_ON)[0], 0)
+                self.assertEqual(e.reset(), 0)
+                d = self.dev(e, device)
+                self.assertEqual(
+                    (d["msgs"], d["notes"], d["longs"], d["resets"],
+                     d["refused"], d["first"], d["last"], d["opens"],
+                     d["closes"]), (5, 1, 1, 1, 0, 0, 0x0005C0, 1, 0))
+                # the other device saw nothing
+                self.assertEqual(self.dev(e, 1 - device)["msgs"], 0)
+                self.assertEqual(e.close(), 0)
+                d = self.dev(e, device)
+                self.assertEqual((d["flags"], d["closes"], d["msgs"]),
+                                 (0, 1, 5))
+                # the next open starts again
+                e._open(True, (), device)
+                d = self.dev(e, device)
+                self.assertEqual((d["flags"], d["opens"], d["msgs"],
+                                  d["notes"], d["last"]), (1, 2, 0, 0, 0))
+
+    def test_refusals(self):
+        # the queue full, as in StuckNoteTest.test_queue_full: the messages
+        # from the interrupt past its room come back MIDIERR_NOTREADY
+        e = self.emu()
+        start = e.chip.writes
+        qsize = e.fix_state()["qsize"]
+        injs = [Inject(MODM_DATA, dw1=0x0064B1 | (i & 0x3F) << 16,
+                       after_writes=start + 1 + 3 * i)
+                for i in range(qsize + 4)]
+        chord = (0x3C, 0x40, 0x43, 0x48, 0x4C)
+        e.longdata(bytes([0x90]) + bytes(b for n in chord for b in (n, 0x7F)),
+                   injects=injs)
+        refused = [i.result for i in injs].count(MIDIERR_NOTREADY)
+        d = self.dev(e)
+        self.assertEqual((d["msgs"], d["longs"], d["refused"], d["first"],
+                          d["first_at"]),
+                         (qsize + 4, 1, refused, MIDIERR_NOTREADY, qsize))
+        e.longdata(bytes([0x80]) + bytes(b for n in chord for b in (n, 0)))
+
+    def test_suspended(self):
+        # a power suspend: ESS's code answers every message 3, not enabled
+        e = self.emu()
+        for m in self.SONG[:2]:
+            e.data(m)
+        e.driverproc(DRV_POWER, PWR_SUSPENDREQUEST)
+        self.assertEqual(e.data(0x643E90), 3)
+        self.assertEqual(e.data(0x003E90), 3)
+        d = self.dev(e)
+        self.assertEqual((d["msgs"], d["notes"], d["refused"], d["first"],
+                          d["first_at"]), (4, 2, 2, 3, 3))
 
 
 if __name__ == "__main__":

@@ -748,14 +748,16 @@ clocks, the FM's sides and rate, and the ADC's top rate.
 Checks in Windows 98 that the fixes of the rebuilt drivers work on the card:
 the VxD's reads of a moving DMA count, the Audio 1 device's positions and
 the way it gives its last buffer back, the FM's sides on both MIDI devices
-and its rate through the FM recording device, and `sb16test` in a DOS box,
-on the Sound Blaster 16 that the VxD gives DOS programs. It writes
-`WCHECK.TXT`, to send back. Started without options, it runs all the checks
-of the machine after an OK: it installs the drivers of its folder, Windows
-ends for `ESSCHECK.BAT` in DOS and comes back by itself, and it runs its own
-checks then. `esswchk /auto` runs only those. `/R` plays sounds after DTMF
-markers, for a recorder, and [`tools/wchkrec.py`](tools/wchkrec.py) analyzes
-the recording; [docs/ESSWCHK.md](docs/ESSWCHK.md) has the details.
+and its rate through the FM recording device, a song next to it played to
+its end through both MIDI devices and in the program for `.MID` files, and
+`sb16test` in a DOS box, on the Sound Blaster 16 that the VxD gives DOS
+programs. It writes `WCHECK.TXT`, to send back. Started without options, it
+runs all the checks of the machine after an OK: it installs the drivers of
+its folder, Windows ends for `ESSCHECK.BAT` in DOS and comes back by itself,
+and it runs its own checks then. `esswchk /auto` runs only those. `/R` plays
+sounds after DTMF markers, for a recorder, and
+[`tools/wchkrec.py`](tools/wchkrec.py) analyzes the recording;
+[docs/ESSWCHK.md](docs/ESSWCHK.md) has the details.
 
 ## [`esfmpat.exe`](build)
 * Utility to write custom patch banks to the Windows ESFM VxD driver.
