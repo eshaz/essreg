@@ -136,7 +136,9 @@ On Claude Code on the web,
 [`.claude/hooks/session-start.sh`](.claude/hooks/session-start.sh) installs
 everything: nasm (2.16.01, which rebuilds `driver/` byte for byte, where
 2.16.03 doesn't), unicorn, numpy, flake8, clang-format, Open Watcom v2 in
-`/opt/open-watcom`, 32-bit Wine, Xvfb, xdotool and ImageMagick. It exports
+`/opt/open-watcom`, 32-bit Wine, Xvfb, xdotool and ImageMagick. It makes
+`/run/user/<uid>` when there is none, without which Ubuntu's Wine 9.0 aborts
+with "free(): invalid pointer" as it starts. It exports
 `OW2=/opt/open-watcom` and `ESSREG_WINE=1`, so every test runs, and it logs
 to `/tmp/essreg-setup.log`. Elsewhere, install the same by hand, following
 the hook.

@@ -7,7 +7,8 @@
 #   clang-format (the linters)
 # - Open Watcom v2 in /opt/open-watcom (the DOS and 16-bit Windows programs)
 # - 32-bit Wine, Xvfb, xdotool and ImageMagick (tests/test_wine.py and
-#   tools/wineshot.sh)
+#   tools/wineshot.sh), and /run/user/<uid>, without which Ubuntu's Wine 9.0
+#   aborts as it starts
 #
 # Exports OW2 and ESSREG_WINE=1 for the session, so tests/run_tests.py runs
 # every test.  Each step is skipped when its tool is already there, so the
@@ -126,6 +127,17 @@ else
     wine=1
   else
     echo "essreg setup: no Wine, its tests will skip" >&2
+  fi
+fi
+
+# without a login session there is no /run/user/<uid>, and Ubuntu's Wine 9.0
+# then makes its server's folder in /tmp and aborts with "free(): invalid
+# pointer" before any program runs
+rundir=/run/user/$(id -u)
+if [ "$wine" = 1 ] && [ ! -d "$rundir" ]; then
+  if ! step install -d -m 700 "$rundir"; then
+    echo "essreg setup: no $rundir, the Wine tests will skip" >&2
+    wine=0
   fi
 fi
 
