@@ -168,9 +168,95 @@ u32 wchk_song_gap(const struct wchk_song *s, long *from, long *to, long *heard);
 // midi.opl, midi.esfm and their .strm: the song played to its end
 int wchk_song(const struct wchk_song *s, char *text);
 
-// midi.player: the song in the program for .MID files, whose messages
-// reached the device from its start to msgs_ms
-int wchk_player(const struct wchk_song *s, u32 msgs_ms, char *text);
+// midi.player: a program's sessions on the two MIDI devices while it plays
+// a song, as the driver's counts (ESFM.DRV 8 and up) and the program's own
+// state (Winamp's) read them every few hundred ms. Times are ms from the
+// watch's start, a program's positions ms of its song, and WCHK_NONE a
+// time not seen
+#define WCHK_SESSIONS 8 // the sessions a watch keeps
+#define WCHK_NONE 0xFFFFFFFFUL
+
+// a device's counts of its last session, as ESFM.DRV keeps them
+struct wchk_count {
+  u32 msgs, notes, longs, first_at, last;
+  u16 resets, refused, first, opens, closes, open;
+};
+
+// a session as the reads saw it
+struct wchk_sess {
+  int dev; // 0 ESFM, 1 OPL3
+  int closed;
+  u32 t_open, t_close; // the reads that saw it open and closed
+  u32 t_first, t_last; // that saw its first and its last message
+  u32 t_reset;         // that saw its reset count grow last
+  u32 p_last, p_reset; // the program's position at those two
+  struct wchk_count c; // its counts at the last read
+};
+
+struct wchk_watch {
+  struct wchk_count prev[2]; // the last read's counts
+  struct wchk_sess s[WCHK_SESSIONS];
+  int n;               // sessions kept
+  int cur[2];          // each device's last session, or -1
+  u16 more;            // sessions past WCHK_SESSIONS
+  u16 unseen;          // sessions opened and closed between two reads
+  u32 t_first, t_last; // the first and the last message of any session
+  // the program: its state at the last read (-1 unknown, 0 stopped, 1
+  // playing, 3 paused) and position, its farthest position, the reads that
+  // first saw it play and then stop, the watch's time of its song's start
+  // by the positions, and the times its position went back
+  int state;
+  u32 pos, p_max, t_play, t_stop, zero, p_back;
+  u16 restarts;
+};
+
+// a watch from the counts c of both devices before the program starts
+void wchk_watch_start(struct wchk_watch *w, const struct wchk_count *c);
+
+// the program's state and position at t: state -1 when it can't be read
+void wchk_watch_player(struct wchk_watch *w, u32 t, int state, u32 pos);
+
+// both devices' counts at t
+void wchk_watch_read(struct wchk_watch *w, u32 t, const struct wchk_count *c);
+
+// the session with the most messages, the later of two alike; -1 for none
+int wchk_watch_main(const struct wchk_watch *w);
+
+// a session as a line: its device, times, counts and last message
+void wchk_sess_text(const struct wchk_sess *s, char *text);
+
+// midi.player: the watch's main session against the song of s, its
+// messages song_msgs, the song's time reach_ms that the session's count
+// reached, and the recording in s; a FAIL when the messages stopped
+// WCHK_LATE_MS or more before the song's end, an answer had an error, or
+// the sound stopped early
+int wchk_player(const struct wchk_song *s, const struct wchk_watch *w,
+                u32 song_msgs, u32 reach_ms, char *text);
+
+// midi.player.cause: what the same run says of where the stop is
+void wchk_player_cause(const struct wchk_song *s, const struct wchk_watch *w,
+                       u32 reach_ms, char *text);
+
+// a run of the program on the song or a copy of it: how far its messages
+// went, with nothing refused, of how long a song; played 0 for a run not
+// made
+struct wchk_reach {
+  int played, refused;
+  u32 reach_ms, song_ms;
+};
+
+// whether a run stopped early: messages that ended WCHK_LATE_MS or more
+// before its song's end, with nothing refused
+int wchk_reach_early(const struct wchk_reach *r);
+
+// midi.player.copies: what the copies say of the song's stop in orig. eot
+// is the copy whose tracks all end at the song's end, late the copy from
+// late_from_ms of the song on; track ends at end_ms, the last track end
+// before the stop (track -1 for none)
+void wchk_copies_text(const struct wchk_reach *orig,
+                      const struct wchk_reach *eot,
+                      const struct wchk_reach *late, u32 late_from_ms,
+                      int track, u32 end_ms, char *text);
 
 // /sim: old 0 for the fixed drivers, 1 for those before the fixes
 // a channel's count at us, moving at rate units a second down a ring of

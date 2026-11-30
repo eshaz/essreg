@@ -19,13 +19,14 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   (essprobe's cases of the bare chip, also run on the host), `tears` (the
   torn readings of a DMA count, for sb16test, essprobe and esswchk), `wchk`
   (esswchk's measures and verdicts, also run on the host), `midifile` (the
-  standard MIDI files that esswchk plays to their end), `sbtsound` (the
-  tones and DTMF markers of the recorded runs), `dosplat` (the DOS programs'
-  clock, interrupt, report and crash-safe files) and `piix4` (the Intel
-  PIIX4's Type F DMA registers, read for the machine lines of essprobe and
-  sb16test, and changed by `essreg tf` only in the register that names the
-  card's channel). `src/essp0.asm` is essprobe's window on the 8237 under
-  EMM386, a port trap's handler, which `tools/build_essp0.py` turns into
+  standard MIDI files that esswchk plays to their end, and the copies of one
+  that tell where a player stops it), `sbtsound` (the tones and DTMF markers
+  of the recorded runs), `dosplat` (the DOS programs' clock, interrupt,
+  report and crash-safe files) and `piix4` (the Intel PIIX4's Type F DMA
+  registers, read for the machine lines of essprobe and sb16test, and
+  changed by `essreg tf` only in the register that names the card's
+  channel). `src/essp0.asm` is essprobe's window on the 8237 under EMM386, a
+  port trap's handler, which `tools/build_essp0.py` turns into
   `src/essp0.h`.
 * `src/win/` holds `essctl.exe`, the 16-bit Windows control panel, and
   `ess3dw.c`, the Windows side of `ess3d.exe`, which sets the 3-D effect

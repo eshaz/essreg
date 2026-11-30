@@ -864,7 +864,7 @@ class WineTest(unittest.TestCase):
     def test_esswchk_song(self):
         """the song next to esswchk, One Stop of Windows XP: /sim plays it
         through both devices, as short messages and as a midiStream, each
-        to its end, and leaves out the program for .MID files; /sim=old
+        to its end, and a model of Winamp plays it to its end too; /sim=old
         has no OPL3 device and an ESFM.DRV that counts nothing; /midi=
         names the song elsewhere, and /nomidi leaves it out"""
         song = self.path("ONESTOP.MID")
@@ -889,8 +889,21 @@ class WineTest(unittest.TestCase):
             self.assertIn("37 of 37 buffers back in 247.4 s",
                           res["midi.%s.strm" % dev][0][1])
         self.assertEqual(res["midi.player"], [(
-            "SKIP", "/sim: no program plays ONESTOP.MID")])
-        self.assertIn("pass=13 fail=0 known=0", text)
+            "PASS", "the OPL3 device: its messages to 247.4 s of 247.4 s "
+            "(12463 of 12463), none refused, then a reset; the program on to "
+            "247.3 s; the sound to 249.2 s of 247.4 s")])
+        self.assertEqual(res["midi.player.1"], [(
+            "INFO", "the OPL3 device, open 0.0 to 249.5 s: 12463 messages "
+            "from 1.0 to 248.5 s, the last 98 25 00; 4279 notes on, 0 long, 1 "
+            "resets, none refused")])
+        self.assertEqual(res["midi.player.prog"], [(
+            "INFO", "Winamp 2091h, the song 247 s long by it: playing from "
+            "1.0 s, at 247.3 s at its last message, on to 247.3 s, stopped at "
+            "248.5 s")])
+        self.assertEqual(res["midi.player.cause"], [(
+            "INFO", "the song played to its end")])
+        self.assertNotIn("midi.ends", res)
+        self.assertIn("pass=14 fail=0 known=0", text)
         # ESS's drivers: no OPL3 device, no sessions counted
         res, text, log = self.wchk("W12", "/sim=old", "/auto", "/q",
                                    "/nobox")
@@ -924,6 +937,68 @@ class WineTest(unittest.TestCase):
             self.assertEqual(res[c][0][0], "SKIP", c)
         self.assertEqual(res["midi.player"][0][0], "SKIP")
         self.assertIn("pass=0 fail=0 known=0", text)
+
+    def test_esswchk_player_stops(self):
+        """a model of Winamp that stops One Stop: /sim=ends where a track
+        ends three quarters in, which the copy whose tracks all end at the
+        song's end plays past, and /sim=place at that place in any copy,
+        which the copy from 45 s before finds 44.6 s into it; the copies
+        are gone after the run"""
+        song = self.path("ONESTOP.MID")
+        shutil.copy(os.path.join(ROOT, "third_party", "windows_midi", "winxp",
+                                 "202 - One Stop.mid"), song)
+        self.addCleanup(os.remove, song)
+        stop = ("the OPL3 device: its messages stopped at 195.7 s of 247.4 s "
+                "(7623 of 12463), none refused, then a reset; the program on "
+                "to 247.3 s; silent 197.6 to 250.4 s of 247.4 s while 1294 "
+                "notes came")
+        cause = ("nothing was refused, and the program's position went on to "
+                 "247.3 s after its messages stopped at 195.7 s: the program "
+                 "stopped sending, then reset the device")
+        res, text, log = self.wchk("W17", "/sim=ends", "/auto", "/q", "/nobox")
+        self.assertIn("options: /auto /sim=ends /nobox", text)
+        self.assertEqual(res["midi.player"], [("FAIL", stop)])
+        self.assertEqual(res["midi.player.1"], [(
+            "INFO", "the OPL3 device, open 0.0 to 249.5 s: 7623 messages "
+            "from 1.0 to 196.8 s, the last 93 25 00; 2945 notes on, 0 long, 1 "
+            "resets, none refused")])
+        self.assertEqual(res["midi.player.cause"], [("INFO", cause)])
+        self.assertEqual(res["midi.ends"][0][0], "INFO")
+        self.assertTrue(res["midi.ends"][0][1].startswith(
+            "the OPL3 device: its messages to 247.4 s of 247.4 s (12463 of "
+            "12463), none refused"), res["midi.ends"][0][1])
+        self.assertEqual(res["midi.ends.cause"], [(
+            "INFO", "the song played to its end")])
+        self.assertNotIn("midi.late", res)
+        self.assertEqual(res["midi.copies"], [(
+            "INFO", "the copy whose tracks all end at 247.4 s played to its "
+            "end, the same messages at the same times: the program stops the "
+            "song where track 4 ends (195.7 s), not the driver")])
+        self.assertIn("pass=13 fail=1 known=0", text)
+        self.assertIn("failed: midi.player", text)
+        self.assertFalse([f for f in os.listdir(self.link)
+                          if f.upper().startswith("WCHK")])
+        res, text, log = self.wchk("W18", "/sim=place", "/auto", "/q",
+                                   "/nobox")
+        self.assertEqual(res["midi.player"], [("FAIL", stop)])
+        self.assertEqual(res["midi.ends"], [("INFO", stop)])
+        self.assertEqual(res["midi.late"], [(
+            "INFO", "the OPL3 device: its messages stopped at 44.6 s of 96.3 "
+            "s (933 of 5773), none refused, then a reset; the program on to "
+            "96.3 s; silent 46.6 to 99.3 s of 96.3 s while 1294 notes "
+            "came")])
+        self.assertEqual(res["midi.copies"], [(
+            "INFO", "the copy whose tracks all end at 247.4 s stopped there "
+            "too: not the tracks' ends; the copy from 151.1 s stopped at the "
+            "same place, 44.6 s into it: something in the song at 195.7 "
+            "s")])
+        self.assertFalse([f for f in os.listdir(self.link)
+                          if f.upper().startswith("WCHK")])
+        # ESS's ESFM.DRV counts no sessions
+        res, text, log = self.wchk("W19", "/sim=old", "/auto", "/q", "/nobox")
+        self.assertEqual(res["midi.player"], [(
+            "SKIP", "ESFM.DRV isn't the fixed one 8 or later: no sessions "
+            "counted")])
 
     def test_esswchk_no_card(self):
         """without the card or its drivers every check is skipped, and the

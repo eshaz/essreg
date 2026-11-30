@@ -43,4 +43,7 @@ arrangements goes into `TWO` in the test.
 of a song, `read_smf` of `tests/midiref.py`: every song of
 `third_party/windows_midi` gives the same messages at the same times, in the
 same order. esswchk plays a song with it on the card, through both devices,
-to its end ([ESSWCHK.md](ESSWCHK.md#what-it-checks)).
+to its end ([ESSWCHK.md](ESSWCHK.md#what-it-checks)). The test also checks
+the two copies that esswchk plays when a player stops a song early: the one
+whose tracks all end at the song's end keeps every other byte, and the one
+from a beat on starts with each channel's state there.

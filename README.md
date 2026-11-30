@@ -749,7 +749,8 @@ Checks in Windows 98 that the fixes of the rebuilt drivers work on the card:
 the VxD's reads of a moving DMA count, the Audio 1 device's positions and
 the way it gives its last buffer back, the FM's sides on both MIDI devices
 and its rate through the FM recording device, a song next to it played to
-its end through both MIDI devices and in the program for `.MID` files, and
+its end through both MIDI devices and in the program for `.MID` files, with
+two copies of the song that tell where that program stops one early, and
 `sb16test` in a DOS box, on the Sound Blaster 16 that the VxD gives DOS
 programs. It writes `WCHECK.TXT`, to send back. Started without options, it
 runs all the checks of the machine after an OK: it installs the drivers of

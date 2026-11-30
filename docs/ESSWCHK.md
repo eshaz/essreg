@@ -116,13 +116,49 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   comes along. SKIP when the VxD's Sound Blaster 16 is off, or when
   `SB16TEST.EXE` isn't next to esswchk.
 * **midi.player**: last, the song opens in the program for `.MID` files, as
-  a double click opens it, and esswchk watches the session that the program
-  starts on the ESFM or the OPL3 device as above, from its first message,
-  the song's start, to its close or 30 seconds after the song's length; then
-  it tells Winamp to stop. FAIL when the program's messages stop more than
-  1.5 seconds before the song's end, the sound stops early, or the driver
-  refused a message, and the line says which. INFO when the program opened
-  neither device in 20 seconds, as when Winamp plays through DirectMusic.
+  a double click opens it. From version 1.9 esswchk watches every session
+  the program opens on the ESFM and the OPL3 device, reading the driver's
+  counts every 100 ms, and Winamp's own state and position every 250 ms
+  through its window's messages (`IPC_ISPLAYING` and `IPC_GETOUTPUTTIME`).
+  It records the FM digitally all along. The watch ends 2 seconds after
+  Winamp stops and closes the device, when Winamp's position goes back to
+  its start, or 30 seconds after the song's length. Then esswchk tells
+  Winamp to stop. The session with the most messages is the song's. Its
+  message count, or its last message near that place in the song, gives how
+  far into the song the messages came. The program's own messages at its
+  start and stop move the count a little. FAIL when those messages stop more
+  than 1.5 seconds before the song's end, the sound stops early, or the
+  driver refused a message. The line says which, and whether a reset came
+  after the messages and how far Winamp's position went. INFO when the
+  program opened neither device in 20 seconds, as when Winamp plays through
+  DirectMusic. Version 1.8 watched only the first session that had messages,
+  which in one run of Winamp was 77 messages, the song's first half second,
+  sent at once.
+* **midi.player.1** to **.8**: each session, its device, when it opened and
+  closed, its messages with their first and last read and the last message's
+  bytes, its notes on, long messages, resets and refusals.
+  **midi.player.more** counts the sessions opened and closed between two
+  reads. **midi.player.prog**: Winamp's version, its length of the song, and
+  its position at the session's last message and at the end. The line says
+  so when the program isn't Winamp.
+* **midi.player.cause**: where the stop is, from that run. The driver's,
+  when it refused a message or the device was suspended. The driver's or the
+  chip's, when the sound stopped while the messages went on. The program's,
+  when nothing was refused and Winamp's position went on past its last
+  message, or when it stopped there.
+* **midi.ends** and **midi.late**: when the program's messages stop early
+  with nothing refused, esswchk plays two copies of the song in the same
+  program and watches them as above, each with its own lines, as INFO.
+  `WCHKENDS.MID` is the song with every track's End of Track moved to the
+  song's last tick: the driver gets the same messages at the same times. If
+  it stops too, `WCHKLATE.MID` is the song from the beat nearest 45 seconds
+  before the stop, as one track that starts with the tempo, the sysex and
+  each channel's program, controllers, pitch bend and pressure there. Both
+  are written next to esswchk and deleted after their run.
+* **midi.copies**: what the copies say. The program stops the song where a
+  track ends when `WCHKENDS.MID` plays to its end. Something in the song at
+  that place stops it when `WCHKLATE.MID` stops at the same place. The time
+  of playing stops it when `WCHKLATE.MID` plays to its end.
 
 ## Running it
 
@@ -135,7 +171,8 @@ batch runs `esswchk /auto /R`. Where Windows doesn't end, a box says to
 restart in MS-DOS mode and run ESSCHECK. To run only the checks in Windows,
 put `sb16test.exe` next to it, close the programs that play sound and run
 `esswchk /auto`. The checks take about 10 minutes, and five times a song's
-length with a song next to esswchk.
+length with a song next to esswchk, up to two more when the program for
+`.MID` files stops it early.
 
 To check a song that a player stops early, put it next to esswchk before the
 run, and set the player for `.MID` files to play it on the ESFM or the OPL3
@@ -156,7 +193,11 @@ The options:
   folder; `/nomidi`: no song.
 * `/q`: the window closes when the run ends.
 * `/sim`: made-up measures of the fixed drivers, without the card, and
-  `/sim=old` those of the drivers before the fixes.
+  `/sim=old` those of the drivers before the fixes. With `/sim` a model of
+  Winamp plays the song to its end on the OPL3 device. `/sim=ends` is the
+  fixed drivers with a model that stops a song where a track ends past three
+  quarters of it, as Winamp did with One Stop, and `/sim=place` one that
+  stops it at that place in any copy of the song.
 * `/base=220`, `/cfg=800`, `/novxd`: as for essctl.
 
 The exit codes are 0 done, 1 stopped, 2 could not run, 3 a bad command line
@@ -201,10 +242,12 @@ it.
 ## The tests
 
 `tests/host/t_wchk.c` checks the measures and verdicts, on /sim's card for
-the fixed drivers and the old ones. `tests/test_wine.py` runs esswchk under
-Wine with `/sim` and `/sim=old`, with `DmaCountTwice=0`, with canned
-`sb16test` reports and with none coming, without a card, ended by force,
-which leaves the report as `WCHECK.$$$`, and with `/go /sim`, which logs the
-whole run's steps. `tests/test_wchkrec.py` makes recordings to a report and
-breaks them, and under Wine a recording made to esswchk's own `/R` report
-passes.
+the fixed drivers and the old ones, and the player's watch on a made-up
+program's sessions. `tests/test_midifile.py` checks the copies against
+`tests/midiref.py`. `tests/test_wine.py` runs esswchk under Wine with
+`/sim`, `/sim=old`, `/sim=ends` and `/sim=place`, with `DmaCountTwice=0`,
+with canned `sb16test` reports and with none coming, without a card, ended
+by force, which leaves the report as `WCHECK.$$$`, and with `/go /sim`,
+which logs the whole run's steps. `tests/test_wchkrec.py` makes recordings
+to a report and breaks them, and under Wine a recording made to esswchk's
+own `/R` report passes.

@@ -377,14 +377,6 @@ static void test_song(void) {
   CHECK(strstr(text, "; 37 of 37 buffers back in 9.0 s"));
   s.bufs_back = 36;
   CHECK_EQ(wchk_song(&s, text), WCHK_FAIL);
-  // a player's messages to the end, or stopped early
-  song_setup(&s, 100);
-  CHECK_EQ(wchk_player(&s, 8960, text), WCHK_PASS);
-  CHECK(!strcmp(text, "its messages to 9.0 s of 9.0 s; the driver took "
-                      "1000, refused none; the sound to 9.5 s of 9.0 s"));
-  song_setup(&s, 60);
-  CHECK_EQ(wchk_player(&s, 5400, text), WCHK_FAIL);
-  CHECK(!strncmp(text, "its messages stopped at 5.4 s of 9.0 s;", 39));
   // /sim: a sound while notes come
   song_setup(&s, 100);
   for (i = 0; i < 100; i++)
@@ -392,6 +384,234 @@ static void test_song(void) {
   CHECK_EQ(wchk_sim_level(song_notes, 100, 49, 100), 30);
   CHECK_EQ(wchk_sim_level(song_notes, 100, 69, 100), 30);
   CHECK_EQ(wchk_sim_level(song_notes, 100, 70, 100), WCHK_SILENT);
+}
+
+// a program that plays the 9 s song of song_setup from the watch's 500 ms
+// (its position t - 500), on the OPL3 device: before it, a session that
+// opened and closed between two reads and one of 77 messages at once; its
+// messages to the song's stop_ms, then a reset, its position on to end_ms,
+// where it stops; the session's messages, 100 a second, from 10
+static void watch_setup(struct wchk_watch *w, u32 stop_ms, u32 end_ms,
+                        int player) {
+  struct wchk_count c[2];
+  u32 t;
+
+  memset(c, 0, sizeof(c));
+  c[1].opens = c[1].closes = 5; // sessions before the watch
+  c[0].opens = c[0].closes = 2;
+  wchk_watch_start(w, c);
+  c[1].opens = c[1].closes = 6;
+  wchk_watch_read(w, 100, c);
+  c[1].opens = 7;
+  c[1].open = 1;
+  c[1].msgs = 77;
+  wchk_watch_read(w, 200, c);
+  c[1].closes = 7;
+  c[1].open = 0;
+  wchk_watch_read(w, 300, c);
+  // two opens between reads, the second the song's
+  c[1].opens = 9;
+  c[1].closes = 8;
+  c[1].open = 1;
+  c[1].msgs = 10;
+  c[1].notes = 2;
+  wchk_watch_read(w, 400, c);
+  for (t = 500; t <= end_ms + 500; t += 100) {
+    u32 pos = t - 500;
+    if (player)
+      wchk_watch_player(w, t, 1, pos);
+    if (pos <= stop_ms) {
+      c[1].msgs = 10 + pos / 10;
+      c[1].last = 0x5C4891UL;
+    } else if (!c[1].resets) {
+      c[1].resets = 1;
+    }
+    wchk_watch_read(w, t, c);
+  }
+  if (player)
+    wchk_watch_player(w, end_ms + 750, 0, 0);
+  c[1].closes = 9;
+  c[1].open = 0;
+  wchk_watch_read(w, end_ms + 1000, c);
+}
+
+static void test_watch(void) {
+  struct wchk_watch w;
+  struct wchk_count c[2];
+  struct wchk_song s;
+  struct wchk_reach orig, eot, late;
+  int i;
+
+  // the sessions: one opened and closed between two reads, one of 77
+  // messages, then two opens between reads, the first unseen, the second
+  // the song's
+  watch_setup(&w, 6000, 9000, 1);
+  CHECK_EQ(w.n, 3);
+  CHECK_EQ(w.unseen, 1);
+  CHECK(w.s[0].closed && w.s[0].t_close == 100 && !w.s[0].c.msgs);
+  CHECK_EQ(w.s[0].t_first, WCHK_NONE);
+  CHECK_EQ(w.s[1].c.msgs, 77);
+  CHECK_EQ(w.s[1].t_first, 200);
+  CHECK_EQ(w.s[1].t_close, 300);
+  CHECK_EQ(w.s[2].t_open, 400);
+  CHECK_EQ(w.s[2].dev, 1);
+  CHECK_EQ(wchk_watch_main(&w), 2);
+  CHECK_EQ(w.s[2].c.msgs, 610);
+  CHECK_EQ(w.s[2].t_first, 400);
+  CHECK_EQ(w.s[2].t_last, 6500);
+  CHECK_EQ(w.s[2].p_last, 6000);
+  CHECK_EQ(w.s[2].t_reset, 6600);
+  CHECK_EQ(w.s[2].t_close, 10000);
+  CHECK_EQ(w.t_first, 200);
+  CHECK_EQ(w.t_last, 6500);
+  // the program: playing from 500, on to 9 s, stopped
+  CHECK_EQ(w.t_play, 500);
+  CHECK_EQ(w.p_max, 9000);
+  CHECK_EQ(w.t_stop, 9750);
+  CHECK_EQ(w.zero, 500);
+  CHECK_EQ(w.restarts, 0);
+  wchk_sess_text(&w.s[2], text);
+  CHECK(!strcmp(text, "the OPL3 device, open 0.4 to 10.0 s: 610 messages "
+                      "from 0.4 to 6.5 s, the last 91 48 5C; 2 notes on, 0 "
+                      "long, 1 resets, none refused"));
+  wchk_sess_text(&w.s[0], text);
+  CHECK(!strcmp(text, "the OPL3 device, open 0.1 to 0.1 s: 0 messages; 0 "
+                      "notes on, 0 long, 0 resets, none refused"));
+  // the verdict: its messages stopped at 6 s, the program went on, and
+  // the sound stopped with them
+  song_setup(&s, 65);
+  CHECK_EQ(wchk_player(&s, &w, 1000, 6000, text), WCHK_FAIL);
+  CHECK(!strcmp(text, "the OPL3 device: its messages stopped at 6.0 s of "
+                      "9.0 s (610 of 1000), none refused, then a reset; the "
+                      "program on to 9.0 s; silent 6.0 to 9.5 s of 9.0 s "
+                      "while 35 notes came"));
+  wchk_player_cause(&s, &w, 6000, text);
+  CHECK(!strcmp(text, "nothing was refused, and the program's position went "
+                      "on to 9.0 s after its messages stopped at 6.0 s: the "
+                      "program stopped sending, then reset the device"));
+  // the program ended the song there itself
+  watch_setup(&w, 6000, 6000, 1);
+  CHECK_EQ(wchk_player(&s, &w, 1000, 6000, text), WCHK_FAIL);
+  wchk_player_cause(&s, &w, 6000, text);
+  CHECK(!strcmp(text, "nothing was refused, and the program stopped at 6.0 "
+                      "s: it ended the song there"));
+  // a program whose state can't be read
+  watch_setup(&w, 6000, 9000, 0);
+  CHECK_EQ(w.t_play, WCHK_NONE);
+  CHECK_EQ(wchk_player(&s, &w, 1000, 6000, text), WCHK_FAIL);
+  CHECK(strstr(text, "then a reset; silent 6.0 to 9.5 s"));
+  wchk_player_cause(&s, &w, 6000, text);
+  CHECK(!strcmp(text, "nothing was refused, and the program's messages "
+                      "stopped at 6.0 s"));
+  // every message, the sound to the end
+  watch_setup(&w, 9000, 9000, 1);
+  song_setup(&s, 100);
+  CHECK_EQ(wchk_player(&s, &w, 1000, 9000, text), WCHK_PASS);
+  CHECK(!strcmp(text, "the OPL3 device: its messages to 9.0 s of 9.0 s (910 "
+                      "of 1000), none refused; the program on to 9.0 s; the "
+                      "sound to 9.5 s of 9.0 s"));
+  wchk_player_cause(&s, &w, 9000, text);
+  CHECK(!strcmp(text, "the song played to its end"));
+  // every message, the sound stopped at 6 s: the driver or the chip
+  song_setup(&s, 65);
+  CHECK_EQ(wchk_player(&s, &w, 1000, 9000, text), WCHK_FAIL);
+  wchk_player_cause(&s, &w, 9000, text);
+  CHECK(!strcmp(text, "the sound stopped at 6.0 s, the messages went on to "
+                      "9.0 s and none was refused: the driver or the chip"));
+  song_setup(&s, 0);
+  wchk_player_cause(&s, &w, 9000, text);
+  CHECK(
+      !strncmp(text, "no sound came while the messages went on to 9.0 s", 49));
+  // the driver's refusals, and a suspended device
+  song_setup(&s, 100);
+  i = wchk_watch_main(&w);
+  w.s[i].c.refused = 3;
+  w.s[i].c.first = 0x43;
+  w.s[i].c.first_at = 700;
+  CHECK_EQ(wchk_player(&s, &w, 1000, 9000, text), WCHK_FAIL);
+  CHECK(strstr(text, "(910 of 1000), refused 3 from message 700 (error 67);"));
+  wchk_player_cause(&s, &w, 6000, text);
+  CHECK(!strcmp(text, "the driver refused message 700 of the session (error "
+                      "67): the stop is in the driver's answers"));
+  w.s[i].c.refused = 0;
+  s.suspended = 1;
+  CHECK_EQ(wchk_player(&s, &w, 1000, 9000, text), WCHK_FAIL);
+  CHECK(strstr(text, "; suspended;"));
+  // a session that sent nothing
+  memset(c, 0, sizeof(c));
+  wchk_watch_start(&w, c);
+  c[0].opens = c[0].open = 1;
+  wchk_watch_read(&w, 100, c);
+  CHECK_EQ(wchk_watch_main(&w), -1);
+  CHECK_EQ(wchk_player(&s, &w, 1000, 0, text), WCHK_FAIL);
+  CHECK(!strcmp(text, "the ESFM device: the program opened it (1 sessions) "
+                      "and sent no message"));
+  wchk_player_cause(&s, &w, 0, text);
+  CHECK(!strcmp(text, "the program sent the device nothing"));
+  // a position that goes back: the song again; 0 before the start
+  wchk_watch_start(&w, c);
+  wchk_watch_player(&w, 100, 1, 0);
+  wchk_watch_player(&w, 400, 1, 200);
+  wchk_watch_player(&w, 9000, 1, 8800);
+  wchk_watch_player(&w, 9300, 1, 100);
+  CHECK_EQ(w.zero, 9200);
+  CHECK_EQ(w.restarts, 1);
+  CHECK_EQ(w.p_back, 8800);
+  CHECK_EQ(w.p_max, 8800);
+  CHECK_EQ(w.t_stop, WCHK_NONE);
+  // sessions past WCHK_SESSIONS are counted
+  for (i = 0; i < WCHK_SESSIONS + 2; i++) {
+    c[0].opens++;
+    wchk_watch_read(&w, 10000 + i, c);
+  }
+  CHECK_EQ(w.n, WCHK_SESSIONS);
+  CHECK_EQ(w.more, 2);
+  // the copies
+  memset(&orig, 0, sizeof(orig));
+  orig.played = 1;
+  orig.reach_ms = 195700;
+  orig.song_ms = 247400;
+  eot = late = orig;
+  late.played = 0;
+  CHECK(wchk_reach_early(&orig));
+  orig.refused = 1;
+  CHECK(!wchk_reach_early(&orig));
+  orig.refused = 0;
+  eot.reach_ms = 247400;
+  CHECK(!wchk_reach_early(&eot));
+  wchk_copies_text(&orig, &eot, &late, 0, 4, 195690, text);
+  CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s played to "
+                      "its end, the same messages at the same times: the "
+                      "program stops the song where track 4 ends (195.7 s), "
+                      "not the driver"));
+  wchk_copies_text(&orig, &eot, &late, 0, -1, 0, text);
+  CHECK(strstr(text, "stops the song by its tracks' ends, not the driver"));
+  eot.reach_ms = 195600;
+  wchk_copies_text(&orig, &eot, &late, 0, 4, 195690, text);
+  CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s stopped "
+                      "there too: not the tracks' ends"));
+  late.played = 1;
+  late.song_ms = 97700;
+  late.reach_ms = 97700;
+  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s stopped "
+                      "there too: not the tracks' ends; the copy from 149.7 "
+                      "s played to its end: not the song there, the stop "
+                      "came 195.7 s into the playing"));
+  late.reach_ms = 46000;
+  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  CHECK(strstr(text, "; the copy from 149.7 s stopped at the same place, "
+                     "46.0 s into it: something in the song at 195.7 s"));
+  late.reach_ms = 20000;
+  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  CHECK(strstr(text, "; the copy from 149.7 s stopped at 20.0 s of it"));
+  eot.reach_ms = 100000;
+  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s stopped at "
+                      "100.0 s, the song at 195.7 s: no cause found"));
+  eot.played = 0;
+  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  CHECK(!text[0]);
 }
 
 int main(void) {
@@ -405,5 +625,6 @@ int main(void) {
   test_fm();
   test_sim_pos();
   test_song();
+  test_watch();
   return CHECK_DONE("t_wchk");
 }
