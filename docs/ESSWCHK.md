@@ -110,33 +110,27 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   come back. Each has a `.time` line: how late esswchk sent a message at
   most, and the song's time of the driver's last new message. SKIP without
   the device.
-* **sb.box**: `SB16BOX.BAT`, which esswchk writes next to itself, runs
-  `sb16test /A` in a DOS box on the VxD's Sound Blaster 16, with `BLASTER`
-  from the VxD's resources and `H` from `SoundBlaster16DMA`. esswchk closes
-  its devices first and waits up to 10 minutes for `SB16BOX.TXT`, next to
-  the report, idle between a timer's messages, so that the DOS box gets the
-  processor: PASS when its summary has no FAIL, and its `ctl.poll16` line
-  comes along. SKIP when the VxD's Sound Blaster 16 is off, or when
-  `SB16TEST.EXE` isn't next to esswchk.
-* **midi.player**: last, the song opens in the program for `.MID` files, as
-  a double click opens it. From version 1.9 esswchk watches every session
-  the program opens on the ESFM and the OPL3 device, reading the driver's
-  counts every 100 ms, and Winamp's own state and position every 250 ms
-  through its window's messages (`IPC_ISPLAYING` and `IPC_GETOUTPUTTIME`).
-  It records the FM digitally all along. The watch ends 2 seconds after
-  Winamp stops and closes the device, when Winamp's position goes back to
-  its start, or 30 seconds after the song's length. Then esswchk tells
-  Winamp to stop. The session with the most messages is the song's. Its
-  message count, or its last message near that place in the song, gives how
-  far into the song the messages came. The program's own messages at its
-  start and stop move the count a little. FAIL when those messages stop more
-  than 1.5 seconds before the song's end, the sound stops early, or the
-  driver refused a message. The line says which, and whether a reset came
-  after the messages and how far Winamp's position went. INFO when the
-  program opened neither device in 20 seconds, as when Winamp plays through
-  DirectMusic. Version 1.8 watched only the first session that had messages,
-  which in one run of Winamp was 77 messages, the song's first half second,
-  sent at once.
+* **midi.player**: after the songs, the song opens in the program for `.MID`
+  files, as a double click opens it, before the recorded sounds and the DOS
+  box (from version 1.11; before, it came last, after the DOS box, whose VM
+  can hold the card until its window closes). From version 1.9 esswchk
+  watches every session the program opens on the ESFM and the OPL3 device,
+  reading the driver's counts every 100 ms, and Winamp's own state and
+  position every 250 ms through its window's messages (`IPC_ISPLAYING` and
+  `IPC_GETOUTPUTTIME`). It records the FM digitally all along. The watch
+  ends 2 seconds after Winamp stops and closes the device, when Winamp's
+  position goes back to its start, or 30 seconds after the song's length.
+  Then esswchk tells Winamp to stop. The session with the most messages is
+  the song's. Its message count, or its last message near that place in the
+  song, gives how far into the song the messages came. The program's own
+  messages at its start and stop move the count a little. FAIL when those
+  messages stop more than 1.5 seconds before the song's end, the sound stops
+  early, or the driver refused a message. The line says which, and whether a
+  reset came after the messages and how far Winamp's position went. INFO
+  when the program opened neither device in 20 seconds, as when Winamp plays
+  through DirectMusic. Version 1.8 watched only the first session that had
+  messages, which in one run of Winamp was 77 messages, the song's first
+  half second, sent at once.
 * **midi.player.1** to **.8**: each session, its device, when it opened and
   closed, its messages with their first and last read and the last message's
   bytes, its notes on, long messages, resets and refusals.
@@ -162,6 +156,17 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   track ends when `WCHKENDS.MID` plays to its end. Something in the song at
   that place stops it when `WCHKLATE.MID` stops at the same place. The time
   of playing stops it when `WCHKLATE.MID` plays to its end.
+* **sb.box**: `SB16BOX.BAT`, which esswchk writes next to itself, runs
+  `sb16test /A` in a DOS box on the VxD's Sound Blaster 16, with `BLASTER`
+  from the VxD's resources and `H` from `SoundBlaster16DMA`. esswchk closes
+  its devices first and waits up to 10 minutes for `SB16BOX.TXT`, next to
+  the report, idle between a timer's messages, so that the DOS box gets the
+  processor: PASS when its summary has no FAIL, and its `ctl.poll16` line
+  comes along. SKIP when the VxD's Sound Blaster 16 is off, or when
+  `SB16TEST.EXE` isn't next to esswchk. The window counts the seconds, and
+  from version 1.11 esswchk closes the DOS box once its title says
+  `Finished`, which Windows leaves open when the box's program ends, so that
+  a finished box doesn't look like a run that hangs.
 
 ## Running it
 

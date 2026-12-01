@@ -68,7 +68,8 @@
  * and the ones it refused. A run passes when the sound lasts to the song's
  * end, the driver took every message, and nothing was refused. The devices'
  * sessions before esswchk ran come first, such as a player's just before,
- * and last the song opens in the program for .MID files. esswchk watches
+ * and then the song opens in the program for .MID files, before the DOS
+ * box, whose VM can hold the card until it closes. esswchk watches
  * every session it opens on either device, and Winamp's own state and
  * position through its window's messages (IPC_ISPLAYING,
  * IPC_GETOUTPUTTIME), until the song is over, then tells Winamp to stop.
@@ -120,7 +121,7 @@
 #include "wchk.h"
 #include "winio.h"
 
-#define VERSION "1.10"
+#define VERSION "1.11"
 #define TITLE "ES1869 Windows checks"
 #define SIM_ENDS 1  // /sim=ends
 #define SIM_PLACE 2 // /sim=place
@@ -3030,6 +3031,38 @@ static void check_sounds(void) {
 // --- sb16test in a DOS box
 // ---------------------------------------------------------
 
+// the DOS box of SB16BOX.BAT closed once its batch ended: Windows keeps a
+// finished box's window, "Finished - SB16BOX", which looks like a run that
+// hangs. A box that still runs is left alone, since closing it asks first
+static void box_close(void) {
+  char cls[16], title[80], text[160];
+  u32 t0 = timeGetTime();
+  HWND w;
+
+  do {
+    for (w = GetWindow(GetDesktopWindow(), GW_CHILD); w;
+         w = GetWindow(w, GW_HWNDNEXT)) {
+      GetClassName(w, cls, sizeof(cls));
+      GetWindowText(w, title, sizeof(title));
+      strupr(title);
+      if (!stricmp(cls, "tty") && strstr(title, "SB16BOX"))
+        break;
+    }
+    if (!w)
+      return; // it closed by itself
+    if (!strncmp(title, "FINISHED", 8)) {
+      PostMessage(w, WM_CLOSE, 0, 0);
+      log_line("The DOS box of SB16BOX.BAT finished, and esswchk closed it");
+      return;
+    }
+  } while (timeGetTime() - t0 < 15000 && idle_ms(500));
+  _bprintf(text, sizeof(text),
+           "The DOS box of SB16BOX.BAT is still open after its summary: "
+           "%.70s",
+           title);
+  log_line(text);
+}
+
 static void check_box(void) {
   char dir[144], rdir[144], bat[160], txt[160], cmd[200], text[WCHK_TEXT];
   struct wchk_sbt s;
@@ -3095,6 +3128,9 @@ static void check_box(void) {
   // the report's summary, once sb16test wrote it
   t0 = timeGetTime();
   for (;;) {
+    _bprintf(text, sizeof(text), "sb16test /A in a DOS box: %lu s, %u at most",
+             (timeGetTime() - t0) / 1000, BOX_SECS);
+    show(IDC_STEP, text);
     wchk_sbt_init(&s);
     f = fopen(txt, "r");
     if (f) {
@@ -3106,6 +3142,8 @@ static void check_box(void) {
         timeGetTime() - t0 > (opt.sim ? 2000UL : BOX_SECS * 1000UL))
       break;
   }
+  if (!opt.sim && s.found)
+    box_close();
   if (stop_now)
     return;
   if (!s.found && opt.sim) {
@@ -3174,12 +3212,13 @@ static void run_all(void) {
     section("midi", "a song through each MIDI device to its end");
     check_songs();
   }
+  // the program for .MID files before the DOS box, which can hold the card
+  if (!stop_now && !opt.nomidi)
+    check_player();
   if (!stop_now && opt.record)
     check_sounds();
   if (!stop_now)
     check_box();
-  if (!stop_now && !opt.nomidi)
-    check_player();
   song_free();
   rec_free();
   timeEndPeriod(1);
