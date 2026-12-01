@@ -441,8 +441,8 @@ with `G`; `esswchk.exe` started in Windows without options runs all of it
 ### D5. esswchk
 
 `esswchk.exe /auto` checks the drivers' fixes in Windows 98 by itself
-([ESSWCHK.md](ESSWCHK.md)); ESSCHECK starts it after its DOS part. Send
-`WCHECK.TXT` back, with the recording of a recorded run.
+([ESSWCHK.md](ESSWCHK.md)); ESSCHECK starts it after its DOS part. Send the
+`RESULTS` folder back, with the recording of a recorded run.
 
 ### E0. Installing with essinst
 

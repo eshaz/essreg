@@ -91,8 +91,11 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   after a player stopped a song early shows how far the player's messages
   came. **midi.before** says when the driver counts none.
 * **midi.song**: the song that plays to its end, `/midi=`'s file or else the
-  first `.MID` or `.RMI` file in esswchk's folder, with its format, tracks,
-  messages, notes on, sysex and length. SKIP without one.
+  first `.MID` or `.RMI` file in esswchk's folder by name, with its format,
+  tracks, messages, notes on, sysex and length. `GMCHECK.MID`, the General
+  MIDI check that `build/` holds, plays only when there's no other song:
+  from version 1.10, after a run that played it because the song's name came
+  after it. SKIP without one.
 * **midi.opl** and **midi.esfm**: the song on the OPL3 device, then on the
   ESFM device, as short messages each sent at its time, as Winamp's MIDI
   output sends them, its sysex as long messages. **midi.opl.strm** and
@@ -187,10 +190,12 @@ The options:
 * `/once=file`: delete the file when the run ends, as ESSCHECK's StartUp
   batch wants.
 * `/out=file`: the report, else `WCHECK.TXT` in esswchk's folder.
-* `/log=file`: the log, else `ESSWCHK.LOG`.
+* `/log=file`: the log, else `ESSWCHK.LOG` next to the report, so that
+  ESSCHECK's `RESULTS` folder holds it (from version 1.10; before, it was in
+  esswchk's folder).
 * `/nobox`: no DOS box; the report says what to run in one.
 * `/midi=file`: the song, else the first `.MID` or `.RMI` file in esswchk's
-  folder; `/nomidi`: no song.
+  folder, `GMCHECK.MID` only without another; `/nomidi`: no song.
 * `/q`: the window closes when the run ends.
 * `/sim`: made-up measures of the fixed drivers, without the card, and
   `/sim=old` those of the drivers before the fixes. With `/sim` a model of
@@ -202,6 +207,15 @@ The options:
 
 The exit codes are 0 done, 1 stopped, 2 could not run, 3 a bad command line
 and 4 when a check failed.
+
+The Stop button, the Close button and the window's close box stop a run at
+its next step, and from version 1.10 the report's summary and the log say
+which, the log with the step the window showed. Escape doesn't stop a run,
+so that a key pressed by chance doesn't end one of half an hour. While the
+program for `.MID` files plays, the window shows the seconds, the messages
+the driver took and Winamp's position, and the log gets each session as it
+opens and closes, Winamp's start and stop, and why the watch ended. A watch
+that a stop ended still reports what it saw, as INFO, with a `.stop` line.
 
 ## A recorded run
 
@@ -247,7 +261,9 @@ program's sessions. `tests/test_midifile.py` checks the copies against
 `tests/midiref.py`. `tests/test_wine.py` runs esswchk under Wine with
 `/sim`, `/sim=old`, `/sim=ends` and `/sim=place`, with `DmaCountTwice=0`,
 with canned `sb16test` reports and with none coming, without a card, ended
-by force, which leaves the report as `WCHECK.$$$`, and with `/go /sim`,
-which logs the whole run's steps. `tests/test_wchkrec.py` makes recordings
-to a report and breaks them, and under Wine a recording made to esswchk's
-own `/R` report passes.
+by force, which leaves the report as `WCHECK.$$$`, stopped by the Stop
+button and by the close box after an Escape that goes on
+(`tests/host/wchkpoke.c` presses them), and with `/go /sim`, which logs the
+whole run's steps. `tests/test_wchkrec.py` makes recordings to a report and
+breaks them, and under Wine a recording made to esswchk's own `/R` report
+passes.

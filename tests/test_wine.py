@@ -136,6 +136,16 @@ class WineTest(unittest.TestCase):
         subprocess.run(["wlink", "name", "cfgcall.exe", "system", "windows",
                         "option", "quiet", "file", "cfgcall.obj"], cwd=work,
                        env=env, check=True)
+        # wchkpoke presses Escape in esswchk's window, then Stop
+        subprocess.run(["wcc", os.path.join(ROOT, "tests", "host",
+                                            "wchkpoke.c"),
+                        "-i=%s;%s" % (os.path.join(OW2, "h"),
+                                      os.path.join(OW2, "h", "win")),
+                        "-bt=windows", "-ml", "-zW", "-zc", "-3", "-zq",
+                        "-fo=wchkpoke.obj"], cwd=work, env=env, check=True)
+        subprocess.run(["wlink", "name", "wchkpoke.exe", "system", "windows",
+                        "option", "quiet", "file", "wchkpoke.obj"], cwd=work,
+                       env=env, check=True)
         cls.env = dict(os.environ, WINEARCH="win32", WINEDEBUG="-all",
                        WINEPREFIX=os.path.join(work, "prefix"),
                        DISPLAY=":93")
@@ -871,6 +881,10 @@ class WineTest(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, "third_party", "windows_midi", "winxp",
                                  "202 - One Stop.mid"), song)
         self.addCleanup(os.remove, song)
+        # build's General MIDI check goes only when there's no other song
+        gm = self.path("GMCHECK.MID")
+        shutil.copy(os.path.join(ROOT, "build", "GMCHECK.MID"), gm)
+        self.addCleanup(os.remove, gm)
         res, text, log = self.wchk("W11", "/sim", "/auto", "/q", "/nobox")
         self.assertEqual(res["midi.song"], [(
             "INFO", "ONESTOP.MID: format 1, 17 tracks, 12463 messages, 4279 "
@@ -920,8 +934,14 @@ class WineTest(unittest.TestCase):
         shutil.copy(song, self.path("SONGS/ONE.MID"))
         os.remove(song)
         res, text, log = self.wchk("W13", "/sim", "/auto", "/q", "/nobox")
+        self.assertEqual(res["midi.song"], [(
+            "INFO", "GMCHECK.MID: format 0, 1 tracks, 90 messages, 12 notes "
+            "on, 5 sysex, 34.5 s")])
+        os.remove(gm)
+        res, text, log = self.wchk("W13", "/sim", "/auto", "/q", "/nobox")
         self.assertEqual(res["midi.song"][0][0], "SKIP")
         self.assertEqual(res["midi.player"], [("SKIP", "no song")])
+        shutil.copy(os.path.join(ROOT, "build", "GMCHECK.MID"), gm)
         res, text, log = self.wchk("W14", "/sim", "/auto", "/q", "/nobox",
                                    r"/midi=SONGS\ONE.MID")
         self.assertTrue(res["midi.song"][0][1].startswith("ONE.MID: format 1"))
@@ -977,7 +997,7 @@ class WineTest(unittest.TestCase):
         self.assertIn("pass=13 fail=1 known=0", text)
         self.assertIn("failed: midi.player", text)
         self.assertFalse([f for f in os.listdir(self.link)
-                          if f.upper().startswith("WCHK")])
+                          if f.upper().startswith(("WCHKENDS", "WCHKLATE"))])
         res, text, log = self.wchk("W18", "/sim=place", "/auto", "/q",
                                    "/nobox")
         self.assertEqual(res["midi.player"], [("FAIL", stop)])
@@ -993,7 +1013,7 @@ class WineTest(unittest.TestCase):
             "same place, 44.6 s into it: something in the song at 195.7 "
             "s")])
         self.assertFalse([f for f in os.listdir(self.link)
-                          if f.upper().startswith("WCHK")])
+                          if f.upper().startswith(("WCHKENDS", "WCHKLATE"))])
         # ESS's ESFM.DRV counts no sessions
         res, text, log = self.wchk("W19", "/sim=old", "/auto", "/q", "/nobox")
         self.assertEqual(res["midi.player"], [(
@@ -1088,6 +1108,35 @@ class WineTest(unittest.TestCase):
             "INFO", "ESFMOPL3.DRV not loaded, but SYSTEM's copy loads; "
             "ESFM.DRV isn't the fixed one; 0 MIDI devices called OPL3 FM "
             "Synthesis"))
+
+    def test_esswchk_stopped(self):
+        """Escape in esswchk's window doesn't stop a run, the Stop button
+        and the close box do: the summary and the log, ESSWCHK.LOG next to
+        the report without /log=, say which and in which step"""
+        song = self.path("ONESTOP.MID")
+        shutil.copy(os.path.join(ROOT, "third_party", "windows_midi", "winxp",
+                                 "202 - One Stop.mid"), song)
+        self.addCleanup(os.remove, song)
+        os.makedirs(self.path("RES"))
+        self.addCleanup(shutil.rmtree, self.path("RES"))
+        for name, how, why in (("W21", "", "the Stop button"),
+                               ("W22", "close", "closing the window")):
+            run = subprocess.Popen(["wine", "esswchk.exe", "/sim", "/auto",
+                                    "/q", "/nobox",
+                                    "/out=RES\\%s.TXT" % name],
+                                   env=self.env, cwd=self.link,
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+            poke = self.wine("wchkpoke.exe", *([how] if how else []))
+            self.assertEqual(poke.returncode, 0)
+            run.wait(timeout=120)
+            text = read(self.path("RES/%s.TXT" % name)).decode("latin-1")
+            self.assertRegex(text, r"pass=\d+ fail=0 known=0 info=\d+ "
+                             r"skip=\d+ \(stopped by %s\)" % why)
+            log = read(self.path("RES/ESSWCHK.LOG")).decode("latin-1")
+            self.assertIn("Stopped by %s, in the step: " % why, log)
+            self.assertIn("esswchk stopped: pass=", log)
+        self.assertNotIn("Stopped by the Close button", log)
 
     def test_esswchk_ended_by_force(self):
         """a run ended by force leaves its report as NAME.$$$, with the
