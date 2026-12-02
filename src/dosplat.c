@@ -28,9 +28,10 @@ static void (*irq_fn)(void);
 static u8 irq_num, vect, irq_on_pic2, old_mask, hooked;
 static u8 pit_mode2;
 static u32 last_now;
-static u8 vtd_on;            // the clock is VTD's (a Windows DOS box)
-static u16 vtd_seg, vtd_off; // VTD's API entry
-static u32 vtd_base;
+static u8 clk_vxd;           // the clock is ES1869.VXD's (a Windows DOS box)
+static u16 clk_seg, clk_off; // its API entry
+static u16 clk_fl;           // the flags of its last call
+static u32 clk_base;
 
 static int report_fd = -1;
 static int report_bad;
@@ -59,12 +60,13 @@ void plat_unlock(void) {
 
 // --- the clock ---------------------------------------------------------------
 
-// VTD's clock: function 0100h of its API, EDX:EAX in 840 ns units since
-// Windows started, which is the PIT's rate; the low dword. The handler's
-// path reads it too, so every 32-bit register the call may change is kept
-// and nothing takes the address of a local.
+// ES1869.VXD's clock: function 040F of its register API (from the
+// extension 1.29), EDX:EAX = VTD_Get_Real_Time, the time since Windows
+// started in the PIT's 840 ns units; the low dword, and the call's flags in
+// clk_fl. The handler's path reads it too, so every 32-bit register the
+// call may change is kept and nothing takes the address of a local.
 // clang-format off
-static u32 vtd_time(void) {
+static u32 vxd_time(void) {
   u16 lo = 0, hi = 0;
 
   _asm {
@@ -76,14 +78,16 @@ static u32 vtd_time(void) {
     push edi
     push es
     push bp
-    mov ax, 0x0100
-    push vtd_seg
-    push vtd_off
+    mov dx, 0x040F
+    push clk_seg
+    push clk_off
     mov bp, sp
     call dword ptr [bp]
     pop bp
     pop bp
     pop bp
+    pushf
+    pop clk_fl
     mov lo, ax
     shr eax, 16
     mov hi, ax
@@ -97,50 +101,73 @@ static u32 vtd_time(void) {
   }
   return ((u32)hi << 16) | lo;
 }
+// clang-format on
 
-// in a Windows DOS box, VTD's API (int 2Fh 1684h, BX 5), if its function
-// 0000h answers with CF clear
-static int vtd_find(void) {
+// in a Windows DOS box, ES1869.VXD's API (int 2Fh 1684h, BX 3B07h), if its
+// function 040F answers with CF clear: ESS's driver and the extension
+// before 1.29 fail it
+static int vxd_find(void) {
   union REGS r;
   struct SREGS sr;
-  u16 fl = 1;
 
   if (!plat_windows())
     return 0;
   segread(&sr);
   r.x.ax = 0x1684;
-  r.x.bx = 0x0005;
+  r.x.bx = 0x3B07;
   r.x.di = 0;
   sr.es = 0;
   int86x(0x2F, &r, &r, &sr);
   if (sr.es == 0 && r.x.di == 0)
     return 0;
-  vtd_seg = sr.es;
-  vtd_off = r.x.di;
-  _asm {
-    push bp
-    xor ax, ax
-    push vtd_seg
-    push vtd_off
-    mov bp, sp
-    call dword ptr [bp]
-    pop bp
-    pop bp
-    pop bp
-    pushf
-    pop fl
-  }
-  return !(fl & 1);
+  clk_seg = sr.es;
+  clk_off = r.x.di;
+  clk_fl = 1;
+  vxd_time();
+  return !(clk_fl & 1);
 }
-// clang-format on
+
+// whether the VxD's clock keeps the rate of the VM's BIOS ticks over 8 of
+// them within 40%, wider than the 3 ticks that a VM's late ticks can be
+// off: a clock that doesn't move, or counts in other units, fails. 2 s of
+// the clock at most, and 200,000 readings
+static int vxd_holds(void) {
+  volatile u32 __far *ticks = (volatile u32 __far *)MK_FP(0x40, 0x6C);
+  u32 k0, t0, t, n;
+  int edge = 0;
+
+  k0 = *ticks;
+  t0 = t = vxd_time();
+  for (n = 0; n < 200000UL; n++) {
+    t = vxd_time();
+    if (clk_fl & 1)
+      return 0;
+    if (!edge && *ticks != k0) {
+      edge = 1;
+      k0 = *ticks;
+      t0 = t;
+    } else if (edge && *ticks - k0 >= 8)
+      break;
+    if (t - t0 > 2 * PLAT_PIT_HZ)
+      return 0;
+  }
+  if (!edge || *ticks - k0 < 8)
+    return 0;
+  t -= t0;
+  return t > 8UL * 65536 * 6 / 10 && t < 8UL * 65536 * 14 / 10;
+}
 
 int plat_pit_init(void) {
   unsigned f;
+  int r = PLAT_CLK_PIT;
 
-  if (vtd_find()) {
-    vtd_base = vtd_time();
-    vtd_on = 1;
-    return 1;
+  if (vxd_find()) {
+    if (vxd_holds()) {
+      clk_base = vxd_time();
+      clk_vxd = 1;
+      return PLAT_CLK_VXD;
+    }
+    r = PLAT_CLK_SLIPS;
   }
   f = save_flags();
   outp(0x43, 0x34);
@@ -148,13 +175,13 @@ int plat_pit_init(void) {
   outp(0x40, 0);
   put_flags(f);
   pit_mode2 = 1;
-  return 0;
+  return r;
 }
 
 void plat_pit_done(void) {
   unsigned f;
 
-  vtd_on = 0;
+  clk_vxd = 0;
   if (!pit_mode2)
     return;
   f = save_flags();
@@ -165,7 +192,8 @@ void plat_pit_done(void) {
   pit_mode2 = 0;
 }
 
-// in 1.193 MHz ticks: VTD's clock in a Windows DOS box, else the PIT's
+// in 1.193 MHz ticks: ES1869.VXD's clock in a Windows DOS box, else the
+// PIT's
 // count and the BIOS's ticks, where a wrap whose tick the BIOS hasn't
 // counted yet (its interrupt waits) is added. The interrupts stay off
 // until last_now is written, which the handler's reading also writes.
@@ -174,8 +202,8 @@ u32 plat_now(void) {
   u16 c;
   unsigned f;
 
-  if (vtd_on)
-    return vtd_time() - vtd_base;
+  if (clk_vxd)
+    return vxd_time() - clk_base;
   f = save_flags();
   ticks = *(u32 __far *)MK_FP(0x40, 0x6C);
   outp(0x43, 0x00);
@@ -246,7 +274,12 @@ static int report_with(const char *name, int how) {
   report_bad = 0;
   report_fd =
       open(report_name, O_WRONLY | O_CREAT | how | O_TEXT, S_IREAD | S_IWRITE);
-  return report_fd >= 0;
+  if (report_fd < 0)
+    return 0;
+  // on the disk at once: a machine that stops before the first line still
+  // leaves the file, which says that the program got that far
+  _commit(report_fd);
+  return 1;
 }
 
 int plat_report_open(const char *name) { return report_with(name, O_TRUNC); }

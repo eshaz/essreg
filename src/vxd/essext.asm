@@ -85,7 +85,7 @@
 ;
 ; Licensed under GPL Version 3.0
 
-ESSREG_VERSION          equ 0x0128
+ESSREG_VERSION          equ 0x0129
 ESSREG_COUNT_AGREE      equ 32          ; two readings of a moving channel
 ESSREG_COUNT_TRIES      equ 4           ; this close agree; readings at most
 ESSREG_FEATURES         equ 0xFFFF      ; mixer, controller, ports, config,
@@ -6029,6 +6029,21 @@ ESSREG_API_Midi:
         clc
 .done:  ret
 
+; --- 040F: Windows' clock ---------------------------------------------------
+
+; EDX:EAX = the time since Windows started in the PIT's 840 ns units
+; (VTD_Get_Real_Time), for a DOS program's clock in a DOS box, where the
+; VM's BIOS ticks come as Windows hands it its timer interrupts. The
+; program could call VTD's own API (int 2Fh 1684h, BX 5), but the run of
+; sb16test that did, in a Windows 98 DOS box, stopped before its report's
+; first line
+ESSREG_API_Time:
+        VxDCall VTD_Get_Real_Time
+        mov     [ebp+Client_EAX],eax
+        mov     [ebp+Client_EDX],edx
+        clc
+        ret
+
 ; ESS's two looks at a DMA channel's count, function 0004 (5:14DB, ES1869.DRV's
 ; positions) and DirectSound's position (5:327C), each a 6-byte instruction
 ; in place of ESS's VxDCall: with DmaCountTwice, readings until two agree
@@ -7087,6 +7102,7 @@ ESSREG_Group4_Funcs:
         dd ESSREG_API_Owners            ; 040C
         dd ESSREG_API_TakeDSP           ; 040D
         dd ESSREG_API_Midi              ; 040E
+        dd ESSREG_API_Time              ; 040F
 ESSREG_FUNC_COUNT equ ($ - ESSREG_Group4_Funcs) / 4
 
 ; ESS's groups 0, 1 and 3 with the acquire functions wrapped

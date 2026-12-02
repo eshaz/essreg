@@ -301,9 +301,9 @@ in another VM, or the driver's own interrupt code.
 
 The functions have these inputs and outputs:
 
-* **0400** takes nothing and returns AX = 0128h (version 1.28), BX = the
+* **0400** takes nothing and returns AX = 0129h (version 1.29), BX = the
   feature bits (FFFFh with every change on), CX = the SYSTEM.INI settings
-  and DX = the number of functions (15).
+  and DX = the number of functions (16).
 * **0401** takes BL = a mixer register and returns AL = its value.
 * **0402** takes BL = a mixer register and BH = the value.
 * **0403** takes BL = a controller register (A0h-BFh) and returns AL = its
@@ -343,6 +343,12 @@ The functions have these inputs and outputs:
   loads that driver too, before or after ESFM.DRV
   ([ESFM_OPL3.md](ESFM_OPL3.md)). esswchk reports it. Version 1.26 and
   earlier answer with CF set, as for any function past the group's end.
+* **040F** takes nothing and returns EDX:EAX = the time since Windows
+  started in the PIT's 840 ns units, 1,193,182 a second
+  (`VTD_Get_Real_Time`). sb16test reads its clock there in a DOS box, where
+  the VM's BIOS ticks come as Windows hands it its timer interrupts, late at
+  times, and checks it against eight of those ticks first. Version 1.28 and
+  earlier answer with CF set.
 
 The controller registers (0403, 0404) are reached through the DSP's command
 channel. Both functions first wait until the DSP is idle, for up to 2000h

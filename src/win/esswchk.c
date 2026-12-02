@@ -121,7 +121,7 @@
 #include "wchk.h"
 #include "winio.h"
 
-#define VERSION "1.14"
+#define VERSION "1.15"
 #define TITLE "ES1869 Windows checks"
 #define SIM_ENDS 1  // /sim=ends
 #define SIM_PLACE 2 // /sim=place
@@ -334,9 +334,13 @@ static void put(const char *fmt, ...) {
   line[n] = 0;
 }
 
+// a section's heading, on the disk at once, so that the report of a machine
+// that stopped in a step says which
 static void section(const char *name, const char *what) {
   put("");
   put("[%s] %s", name, what);
+  if (rep_fd >= 0)
+    _commit(rep_fd);
   show(IDC_CHECK, what);
 }
 

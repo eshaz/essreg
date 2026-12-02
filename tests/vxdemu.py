@@ -72,6 +72,7 @@ SVC_HOOK_V86_INT_CHAIN = 0x00010041
 SVC_UNHOOK_V86_INT_CHAIN = 0x00010118
 SVC_VTD_BEGIN_MIN_INT_PERIOD = 0x00050003
 SVC_VTD_END_MIN_INT_PERIOD = 0x00050004
+SVC_VTD_GET_REAL_TIME = 0x00050007   # EDX:EAX in the PIT's 840 ns units
 SVC_HEAP_ALLOCATE = 0x0001004F
 SVC_HEAP_FREE = 0x00010051
 SVC_SIMULATE_IO = 0x00010094
@@ -614,6 +615,10 @@ class VxDEmu:
             uc.reg_write(UC_X86_REG_EBX, VMS[(VMS.index(ebx) + 1) % len(VMS)])
         elif svc == SVC_GET_SYSTEM_TIME:
             uc.reg_write(UC_X86_REG_EAX, self.clock.us // 1000)
+        elif svc == SVC_VTD_GET_REAL_TIME:
+            t = self.clock.us * 1193182 // 1000000
+            uc.reg_write(UC_X86_REG_EAX, t & 0xFFFFFFFF)
+            uc.reg_write(UC_X86_REG_EDX, t >> 32)
         elif svc == SVC_SET_GLOBAL_TIME_OUT:
             handle = self.next_timeout
             self.next_timeout += 1

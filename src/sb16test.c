@@ -354,7 +354,7 @@ static void usage(void) {
 
 int main(int argc, char **argv) {
   unsigned opts = 0;
-  int i, failed, restored;
+  int i, failed, restored, clk;
 
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
@@ -453,9 +453,13 @@ int main(int argc, char **argv) {
   else
     puts("The checks play quiet tones; the listening checks at the end ask "
          "what you\nheard. Esc stops at any time.");
-  env_add("clock: %s", plat_pit_init() ? "Windows' timer (VTD 0100h), in "
-                                         "a DOS box"
-                                       : "the PIT and the BIOS's ticks");
+  clk = plat_pit_init();
+  env_add("clock: %s",
+          clk == PLAT_CLK_VXD ? "Windows' (ES1869.VXD 040F), in a DOS box"
+          : clk == PLAT_CLK_SLIPS
+              ? "the PIT and the BIOS's ticks: Windows' (ES1869.VXD 040F) "
+                "didn't keep the ticks' rate"
+              : "the PIT and the BIOS's ticks");
   plat_hook_irq(card.irq, sbt_irq);
   failed = sbt_run(&hal, &card, opts);
   cleanup();

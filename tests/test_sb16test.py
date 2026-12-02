@@ -978,22 +978,44 @@ class ExePersonTest(unittest.TestCase):
     def test_dos_box_clock(self):
         """in a Windows DOS box the VM's BIOS ticks come late at times, more
         than a period behind the PIT, as Windows hands the VM its timer
-        interrupts while other VMs run: the clock is VTD's, and every
-        transfer's interrupts and rate come out as on the card, where the
-        ticks and the PIT together slipped by a tick and stepped back"""
+        interrupts while other VMs run: the clock is Windows', ES1869.VXD's
+        040F, and every transfer's interrupts and rate come out as on the
+        card, where the ticks and the PIT together slipped by a tick and
+        stepped back"""
         adi = bytearray(0xE9)
         struct.pack_into("<I", adi, 0x55, 0x00012345)
 
         def lag(us):            # 60 ms behind in every other 200 ms
             return 60000 if int(us) // 200000 % 2 else 0
         d, code = exe_run(ModelCard(), "/A /T /Q",
-                          vxd={"adi": bytes(adi), "info": None},
+                          vxd={"adi": bytes(adi), "info": None,
+                               "clock": lambda us: us * 1.193182 + 7e9},
                           tick_lag=lag)
         lines = report(d)
-        self.assertIn("clock: Windows' timer (VTD 0100h), in a DOS box",
+        self.assertIn("clock: Windows' (ES1869.VXD 040F), in a DOS box",
                       lines)
         self.assertEqual(code, 0, [x for x in lines if " FAIL " in x])
-        self.assertGreater(d.vtd_calls, 1000)
+        self.assertGreater(d.clock_calls, 1000)
+
+    def test_dos_box_clock_refused(self):
+        """Windows' clock only where it keeps the BIOS ticks' rate: one that
+        stands still, or counts milliseconds, leaves the PIT's, and ESS's
+        driver, without 040F, too"""
+        adi = bytearray(0xE9)
+        struct.pack_into("<I", adi, 0x55, 0x00012345)
+        slips = ("clock: the PIT and the BIOS's ticks: Windows' (ES1869.VXD "
+                 "040F) didn't keep the ticks' rate")
+        for clock, line in ((lambda us: 123456, slips),
+                            (lambda us: us / 1000, slips),
+                            (None, "clock: the PIT and the BIOS's ticks")):
+            vxd = {"adi": bytes(adi), "info": None}
+            if clock is not None:
+                vxd["clock"] = clock
+            d, code = exe_run(ModelCard(), "/A /T /Q", vxd=vxd,
+                              keys=Person({}, "the DSP's commands"))
+            lines = report(d)
+            self.assertIn(line, lines)
+            self.assertIn("windows: 4.10, a DOS box", lines)
 
     def test_recorded_run(self):
         """/R: the level tone until Enter, then each listening sound after

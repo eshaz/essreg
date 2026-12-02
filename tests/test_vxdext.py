@@ -90,16 +90,29 @@ class ExtensionTest(VxDBuilds, unittest.TestCase):
         m, _hw = self.emu()
         out, cf = self.api(m, 0x0400)
         self.assertFalse(cf)
-        self.assertEqual(out["EAX"] & 0xFFFF, 0x0128)
+        self.assertEqual(out["EAX"] & 0xFFFF, 0x0129)
         # DrqLatch and the DirectSound lock are off
         self.assertEqual(out["EBX"] & 0xFFFF, 0x9FFF)
-        self.assertEqual(out["EDX"] & 0xFFFF, 15)
+        self.assertEqual(out["EDX"] & 0xFFFF, 16)
         out, cf = self.api(m, 0x0000)            # stock functions still work
         self.assertEqual((cf, out["EAX"] & 0xFFFF), (False, 0x0404))
-        _out, cf = self.api(m, 0x040F)           # past the end of group 4
+        _out, cf = self.api(m, 0x0410)           # past the end of group 4
         self.assertTrue(cf)
         _out, cf = self.api(m, 0x0500)           # no group 5
         self.assertTrue(cf)
+
+    def test_time(self):
+        """040F: VTD_Get_Real_Time, EDX:EAX in the PIT's ticks, for a DOS
+        program's clock in a DOS box; no devnode needed"""
+        m, _hw = self.emu()
+        out, cf = self.api(m, 0x040F, ECX=0)
+        self.assertFalse(cf)
+        t0 = out["EDX"] << 32 | out["EAX"]
+        m.hw.clock.us += 1000000
+        out, cf = self.api(m, 0x040F, ECX=0)
+        self.assertFalse(cf)
+        t1 = out["EDX"] << 32 | out["EAX"]
+        self.assertAlmostEqual(t1 - t0, 1193182, delta=50)
 
     def test_mixer_read_write_restore_index(self):
         m, hw = self.emu()

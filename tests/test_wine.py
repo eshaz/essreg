@@ -781,7 +781,7 @@ class WineTest(unittest.TestCase):
         """sb.box: SB16BOX.BAT sets BLASTER for the VxD's front and runs
         sb16test /A into SB16BOX.TXT, whose summary decides; its
         ctl.poll16 line is copied"""
-        canned = ("sb16test 1.6: checks the Sound Blaster 16 that games "
+        canned = ("sb16test 1.7: checks the Sound Blaster 16 that games "
                   "find\r\nctl.poll16           PASS  100000 readings, 0 "
                   "torn\r\n\r\n[summary] done\r\npass=61 fail=0 known=3 "
                   "info=40 skip=2\r\n")

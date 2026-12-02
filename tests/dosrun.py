@@ -23,8 +23,9 @@ UMBs, and the trapped ports run the TSR's shims on their own CPU. With
 `vxd`, the program runs in a Windows 98 DOS box, as far as int 2Fh tells,
 where ES1869.VXD's API answers functions 0001 and
 0400 (VXD_API.md) with vxd["adi"] and vxd["info"], AX, BX and CX, or None
-for ESS's driver, which fails 0400, and VTD's API answers its version
-(0000h) and its clock (0100h, EDX:EAX at the PIT's rate). There the VM's
+for ESS's driver, which fails 0400, and 040F, Windows' clock, with
+vxd["clock"], a function of the time in microseconds that gives EDX:EAX
+at the PIT's rate, where the key is there. There the VM's
 BIOS ticks come as Windows hands it its timer interrupts: with
 `tick_lag`, a function of the time in microseconds, they count that many
 microseconds behind the PIT, which is what a DOS box's ticks do while
@@ -65,8 +66,6 @@ PIT_HZ = 1193182
 PIT_US = 4                  # a PIT access, with the loop around it
 KEY_US = 20                 # the BIOS's look at the keyboard
 VXD_PARA = 0x9F00           # ES1869.VXD's API entry: int E6h, retf
-VTD_PARA = 0x9F10           # VTD's: int E7h, retf
-INT_VTD = 0xE7
 UMB_PARA = 0xC801           # the program in upper memory, its MCB before
 INT_VXD = 0xE6
 ADI_DEVNODE = 0x55
@@ -121,7 +120,7 @@ class Dos(Cpu):
         self.alloc_at, self.alloc_last = ALLOC, None   # int 21h 48h's blocks
         self.tsr = tsr
         self.vxd, self.vxd_calls = vxd, []
-        self.tick_lag, self.vtd_calls = tick_lag, 0
+        self.tick_lag, self.clock_calls = tick_lag, 0
         self.umb, self.umb_linked, self.umb_calls = umb, False, []
         self.emm386, self.noems = emm386, noems
         self.emm_traps, self.emm_calls = [], []     # 4A15h: dicts, (BX, SI)
@@ -181,7 +180,6 @@ class Dos(Cpu):
         self.bios_ticks(0)
         if self.vxd is not None:
             self.put(VXD_PARA * 16, bytes((0xCD, INT_VXD, 0xCB)))
-            self.put(VTD_PARA * 16, bytes((0xCD, INT_VTD, 0xCB)))
         if self.umb is not None:
             image, paras = self.umb
             self.mcb(UMB_PARA - 1, b"M", UMB_PARA, paras)
@@ -214,13 +212,19 @@ class Dos(Cpu):
         return c.clock.us if hasattr(c, "clock") else c.chip.clock.us
 
     def pit_count(self):
+        clocks = self.tick_on()
+        if self.pit_mode == 2:
+            return (-clocks) & 0xFFFF
+        return (-2 * clocks) & 0xFFFF
+
+    def tick_on(self):
+        """the BIOS's ticks to the time, as late as tick_lag has them: the
+        PIT's clocks so far"""
         us = self.now_us()
         clocks = int(us * PIT_HZ / 1e6)
         late = int(self.tick_lag(us) * PIT_HZ / 1e6) if self.tick_lag else 0
         self.bios_ticks(max(clocks - late, 0) >> 16)
-        if self.pit_mode == 2:
-            return (-clocks) & 0xFFFF
-        return (-2 * clocks) & 0xFFFF
+        return clocks
 
     def bios_ticks(self, n):
         self.put(0x46C, struct.pack("<I", n & 0xFFFFFFFF))
@@ -352,15 +356,12 @@ class Dos(Cpu):
                 self.w16("eax", 0x8687)     # no DPMI host
             elif ax == 0x1684:
                 box, bx = self.vxd is not None, self.r16("ebx")
-                self.w16("es", VXD_PARA if box and bx == 0x3B07 else
-                         VTD_PARA if box and bx == 0x0005 else 0)
+                self.w16("es", VXD_PARA if box and bx == 0x3B07 else 0)
                 self.w16("edi", 0)
             elif ax == 0x4A15 and self.emm386 is not None:
                 self._emm_4a15()
         elif intno == INT_VXD:
             self._vxd_api()
-        elif intno == INT_VTD:
-            self._vtd_api()
         elif intno == 0x16:
             ah = self.r16("eax") >> 8
             flags = self.r("eflags")
@@ -390,8 +391,12 @@ class Dos(Cpu):
     def _vxd_api(self):
         """ES1869.VXD's 0001, the first device's structure into ES:BX, as
         many bytes as its first dword says, and 0400 with the devnode in
-        ECX; every call in vxd_calls, (DX, AX, ECX, the bytes asked)"""
+        ECX; every call in vxd_calls, (DX, AX, ECX, the bytes asked), but
+        040F's, the clock's, which clock_calls counts"""
         fn, ax, ecx = self.r16("edx"), self.r16("eax"), self.r("ecx")
+        if fn == 0x040F:
+            self._vxd_clock()
+            return
         buf = self.r16("es") * 16 + self.r16("ebx")
         want = struct.unpack("<I", self.mem(buf, 4))[0] if fn == 1 else None
         self.vxd_calls.append((fn, ax, ecx, want))
@@ -408,22 +413,21 @@ class Dos(Cpu):
         else:
             self.carry(True)
 
-    def _vtd_api(self):
-        """VTD's 0000h, its version, and 0100h, EDX:EAX the time in the
-        PIT's 840 ns units; anything else fails"""
-        ax = self.r16("eax")
-        if ax == 0x0000:
-            self.w16("eax", 0x0400)
-            self.carry(False)
-        elif ax == 0x0100:
-            self.vtd_calls += 1
-            self.card.wait(PIT_US)
-            t = int(self.now_us() * PIT_HZ / 1e6)
-            self.w("eax", t & 0xFFFFFFFF)
-            self.w("edx", t >> 32)
-            self.carry(False)
-        else:
+    def _vxd_clock(self):
+        """040F: EDX:EAX = vxd["clock"] of the time, VTD_Get_Real_Time's
+        840 ns units; it fails without the key, as ESS's driver and the
+        extension before 1.29 do"""
+        clock = self.vxd.get("clock")
+        if clock is None:
             self.carry(True)
+            return
+        self.clock_calls += 1
+        self.card.wait(PIT_US)
+        self.tick_on()
+        t = int(clock(self.now_us())) & 0xFFFFFFFFFFFFFFFF
+        self.w("eax", t & 0xFFFFFFFF)
+        self.w("edx", t >> 32)
+        self.carry(False)
 
     # --- EMM386's port traps ------------------------------------------------
     def _emm_device(self):

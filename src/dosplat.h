@@ -7,13 +7,17 @@
  *
  * The clock is the PIT's channel 0 in mode 2, which counts down by one at
  * 1.193 MHz, with the BIOS's ticks above it; mode 3, the BIOS's, counts by
- * two and can't be read in between. In a Windows DOS box it is VTD's clock
- * instead, function 0100h of the VTD's API, at the same rate: there the
- * VM's BIOS ticks come as Windows hands it its timer interrupts, up to a
- * period or more away from the PIT's count, so the two together slip by a
- * tick (55 ms) and can step back. The interrupt handler runs on whatever
- * stack it interrupts, so nothing on its path takes the address of a
- * local. DOS only, small model.
+ * two and can't be read in between. In a Windows DOS box it is Windows'
+ * clock instead, at the same rate, through function 040F of ES1869.VXD's
+ * register API (VTD_Get_Real_Time), once it kept the rate of the BIOS's
+ * ticks over eight of them: there the VM's BIOS ticks come as Windows hands
+ * it its timer interrupts, up to a period or more away from the PIT's
+ * count, so the two together slip by a tick (55 ms) and can step back.
+ * VTD's own API (int 2Fh 1684h, BX 5) has the same clock, but sb16test
+ * stopped before its report's first line in a Windows 98 DOS box that
+ * called it. The interrupt handler runs on whatever stack it interrupts,
+ * so nothing on its path takes the address of a local. DOS only, small
+ * model.
  *
  * (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
  *
@@ -38,8 +42,13 @@ struct plat_blaster {
 void plat_lock(void);
 void plat_unlock(void);
 
-// the clock: the PIT's channel 0 in mode 2, then back in the BIOS's mode 3;
-// in a Windows DOS box VTD's clock, and then plat_pit_init answers 1
+// the clock: the PIT's channel 0 in mode 2, then back in the BIOS's mode 3
+// (PLAT_CLK_PIT); in a Windows DOS box ES1869.VXD's clock (PLAT_CLK_VXD),
+// or the PIT's where that clock didn't keep the BIOS ticks' rate
+// (PLAT_CLK_SLIPS)
+#define PLAT_CLK_PIT 0
+#define PLAT_CLK_VXD 1
+#define PLAT_CLK_SLIPS 2
 int plat_pit_init(void);
 void plat_pit_done(void);
 u32 plat_now(void);

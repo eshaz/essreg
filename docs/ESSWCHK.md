@@ -273,9 +273,10 @@ program's sessions. `tests/test_midifile.py` checks the copies against
 `tests/midiref.py`. `tests/test_wine.py` runs esswchk under Wine with
 `/sim`, `/sim=old`, `/sim=ends` and `/sim=place`, with `DmaCountTwice=0`,
 with canned `sb16test` reports and with none coming, without a card, ended
-by force, which leaves the report as `WCHECK.$$$`, stopped by the Stop
-button and by the close box after an Escape that goes on
-(`tests/host/wchkpoke.c` presses them), and with `/go /sim`, which logs the
-whole run's steps. `tests/test_wchkrec.py` makes recordings to a report and
-breaks them, and under Wine a recording made to esswchk's own `/R` report
-passes.
+by force, which leaves the report as `WCHECK.$$$` (from version 1.15 with
+each section's heading on the disk at once, so that the report of a machine
+that stopped says in which step), stopped by the Stop button and by the
+close box after an Escape that goes on (`tests/host/wchkpoke.c` presses
+them), and with `/go /sim`, which logs the whole run's steps.
+`tests/test_wchkrec.py` makes recordings to a report and breaks them, and
+under Wine a recording made to esswchk's own `/R` report passes.

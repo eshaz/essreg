@@ -81,6 +81,7 @@ VDMAD_Get_Virt_Count                     equ 0x00040020
 VDMAD_Set_Virt_Count                     equ 0x00040021
 VTD_Begin_Min_Int_Period                 equ 0x00050003
 VTD_End_Min_Int_Period                   equ 0x00050004
+VTD_Get_Real_Time                        equ 0x00050007
 SHELL_Message                            equ 0x00170004
 SHELL_CallAtAppyTime                     equ 0x0017000E
 VXDLDR_LoadDevice                        equ 0x00270001
