@@ -85,7 +85,7 @@
 ;
 ; Licensed under GPL Version 3.0
 
-ESSREG_VERSION          equ 0x0129
+ESSREG_VERSION          equ 0x0130
 ESSREG_COUNT_AGREE      equ 32          ; two readings of a moving channel
 ESSREG_COUNT_TRIES      equ 4           ; this close agree; readings at most
 ESSREG_FEATURES         equ 0xFFFF      ; mixer, controller, ports, config,
@@ -1282,6 +1282,7 @@ ESSREG_DSP_Save:
 ; in place of ESS's Restore_DOS_Mixer when a VM (EBX) releases the DSP:
 ; after ESS's own restore, all of Windows' saved mixer goes back
 ESSREG_DSP_Restore:
+        call    ESSREG_S16_Reset_Seen   ; the chip as ESS's reset left it
         call    ESSREG_S16_End          ; its Sound Blaster 16 front, if any
         test    byte [ESSREG_Opts],OPT_DOS_MIXER
         jz      near Restore_DOS_Mixer
@@ -3368,6 +3369,7 @@ ESSREG_S16_Start:
         mov     byte [edi+EX_S16_Need],0
         mov     byte [edi+EX_S16_Alen],0
         mov     byte [edi+EX_S16_DMA],0
+        mov     byte [edi+EX_S16_VSet],0        ; the VM's programming anew
         mov     byte [edi+EX_S16_Index],0xFF    ; the chip's until it writes one
         call    ESSREG_S16_Channel
         movzx   edx,word [edi+ADI_AudioBase]
@@ -3445,6 +3447,20 @@ ESSREG_S16_Unhook:
         VxDCall VDMAD_Unvirtualize_Channel
 .out:   pop     eax
         ret
+
+; ESS's release reset the chip (DSP_Reset_On_Release) before the VM in EBX
+; lets go of the DSP, EDI = ADI: the chip is in Compatibility mode, with
+; its controller registers at their reset values, so the VM's front
+; forgets Audio 1's transfer, the Extended mode and the registers it knew,
+; as the TSR's afresh does, and its end sends no register command, which
+; the chip would take for a Sound Blaster command
+ESSREG_S16_Reset_Seen:
+        cmp     [edi+EX_S16_VM],ebx
+        jne     .out
+        and     byte [edi+EX_S16_Flags],~(S16_EXT | S16_AUTO | S16_RUN | S16_16 | S16_LAST | S16_PAUSE) & 0xFF
+        and     byte [edi+EX_S16_Halves],~H16_ALL & 0xFF
+        and     dword [edi+EX_S16_Known],0
+.out:   ret
 
 ; the VM in EBX lets go of the DSP (Release_Resources), EDI = ADI: its
 ; front's transfer stops, and its front ends, its settings kept for the
@@ -4604,9 +4620,13 @@ ESSREG_S16_Xfer:
 .a1:    mov     al,[edi+EX_S16_Flags]   ; anew, Audio 1 stops and its FIFO
         and     al,S16_RUN | S16_AUTO   ; empties (ESSREG_S16_A1_Stop), so
         cmp     al,S16_RUN              ; that nothing of another stream
-        je      .ext                    ; plays in this one's format; a
-        call    ESSREG_S16_A1_Stop      ; single-cycle block goes on from
-.ext:   call    ESSREG_S16_Ext          ; the last (ESSREG_S16_Format)
+        jne     .stop                   ; plays in this one's format; a
+        mov     al,[edi+EX_S16_Ctrl+0x18] ; single-cycle block goes on from
+        xor     al,bl                   ; the last (ESSREG_S16_Format), but
+        test    al,0x08                 ; in the other direction (B8h bit
+        jz      .ext                    ; 3) it starts on an empty FIFO too
+.stop:  call    ESSREG_S16_A1_Stop
+.ext:   call    ESSREG_S16_Ext
         mov     al,bl                   ; S16_16 and S16_AUTO from BL
         or      al,S16_RUN
         and     al,S16_16 | S16_RUN | S16_AUTO
@@ -4669,7 +4689,8 @@ ESSREG_S16_Xfer:
 ; the channel that plays Audio 1's transfer, EDI = ADI, masked over its
 ; start while it runs: the program's own channel while unmasked, or its
 ; 16-bit one carried over (EX_S16_DMA). EAX = its VDMAD handle, to unmask
-; once the start settled (ESSREG_S16_Settle), or 0
+; once the start settled (ESSREG_S16_Settle), or 0. VDMAD takes the VM in
+; EBX, which the command's bits hold here, so EBX is kept
 ESSREG_S16_Hold:
         mov     eax,[edi+ADI_DMA1Handle]
         or      eax,eax
@@ -4678,22 +4699,25 @@ ESSREG_S16_Hold:
         jz      .own
         cmp     byte [edi+EX_S16_Chan],0
         je      .own
-        cmp     byte [edi+EX_S16_DMA],0
-        jne     .mask
+        cmp     byte [edi+EX_S16_DMA],1    ; carried over, unmasked; held by
+        je      .mask                   ; the VM's mask (2), it waits so
         jmp     short .none
-.own:   push    ebx
-        push    ecx
-        push    edx
-        push    esi
-        mov     ebx,[edi+EX_S16_VM]
-        VxDCall VDMAD_Get_Virt_State    ; DL = the mode
-        test    dl,DMA_MASKED
-        pop     esi
-        pop     edx
+.own:   push    ecx                     ; the channel as the 8237 has it,
+        push    eax                     ; as esssb16's hold reads it, also
+        in      al,0xDE                 ; masked at a terminal count, which
+        test    al,0x01                 ; VDMAD's state doesn't say: DEh
+        stc                             ; gives the masks back where its bit
+        jnz     .back                   ; 0, the cascade, reads clear, and
+        in      al,0x0F                 ; 0Fh then has a masked channel's
+        movzx   ecx,byte [edi+ADI_DMA1Channel] ; bit set
+        bt      eax,ecx
+.back:  pop     eax
         pop     ecx
+        jc      .none
+.mask:  push    ebx
+        mov     ebx,[edi+EX_S16_VM]
+        VxDCall VDMAD_Mask_Channel
         pop     ebx
-        jnz     .none
-.mask:  VxDCall VDMAD_Mask_Channel
 .out:   ret
 .none:  xor     eax,eax
         ret
@@ -4839,7 +4863,17 @@ ESSREG_S16_A2_Count:
         mov     eax,esi
         jc      .bytes
 .queued:
-        and     byte [edi+EX_S16_Halves],~(H16_ALL << H16_A2) & 0xFF
+        mov     al,[edi+EX_S16_Halves]  ; as Audio 1's (ESSREG_S16_Count)
+        and     al,(H16_ON | H16_SECOND) << H16_A2
+        cmp     al,H16_ON << H16_A2
+        jne     .clear
+        mov     eax,esi
+        shl     eax,1
+        neg     eax
+        mov     [edi+EX_S16_QCount+2],ax
+        or      byte [edi+EX_S16_Halves],H16_QUEUED << H16_A2
+        ret
+.clear: and     byte [edi+EX_S16_Halves],~(H16_ALL << H16_A2) & 0xFF
         mov     eax,esi
         shl     eax,1
 .bytes: push    edx
@@ -4990,7 +5024,17 @@ ESSREG_S16_Count:
         mov     eax,esi
         jc      .bytes
 .queued:
-        and     byte [edi+EX_S16_Halves],~H16_ALL & 0xFF
+        mov     al,[edi+EX_S16_Halves]  ; queued in a first half: the
+        and     al,H16_ON | H16_SECOND  ; second half plays first, and the
+        cmp     al,H16_ON               ; counter takes the queued block at
+        jne     .clear                  ; the first half's end
+        mov     eax,esi                 ; (ESSREG_S16_A1_Half)
+        shl     eax,1
+        neg     eax
+        mov     [edi+EX_S16_QCount],ax
+        or      byte [edi+EX_S16_Halves],H16_QUEUED
+        ret
+.clear: and     byte [edi+EX_S16_Halves],~H16_ALL & 0xFF
         mov     eax,esi
         test    byte [edi+EX_S16_Flags],S16_16
         jz      .bytes
@@ -5107,7 +5151,18 @@ ESSREG_S16_A1_Half:
         add     edx,byte 0x0E
         in      al,dx
         or      byte [edi+EX_S16_Halves],H16_SECOND
-        test    byte [edi+EX_S16_Halves],H16_ONCE
+        test    byte [edi+EX_S16_Halves],H16_QUEUED ; the counter's reload
+        jz      .once                   ; after the second half is the
+        and     byte [edi+EX_S16_Halves],~H16_QUEUED & 0xFF ; queued block's
+        mov     ax,[edi+EX_S16_QCount]
+        push    eax
+        mov     ah,0xA4
+        call    ESSREG_S16_Set
+        pop     eax
+        mov     al,ah
+        mov     ah,0xA5
+        call    ESSREG_S16_Set
+.once:  test    byte [edi+EX_S16_Halves],H16_ONCE
         jz      .done
         and     byte [edi+EX_S16_Halves],~H16_ONCE & 0xFF
         mov     ax,0xB8FB
@@ -5128,7 +5183,22 @@ ESSREG_S16_A2_Half:
         mov     ax,0x7A7F
         call    ESSREG_S16_Mix_And
         or      byte [edi+EX_S16_Halves],H16_SECOND << H16_A2
-        test    byte [edi+EX_S16_Halves],H16_ONCE << H16_A2
+        test    byte [edi+EX_S16_Halves],H16_QUEUED << H16_A2
+        jz      .once
+        and     byte [edi+EX_S16_Halves],~(H16_QUEUED << H16_A2) & 0xFF
+        mov     ax,[edi+EX_S16_QCount+2]
+        push    eax
+        push    edx
+        movzx   edx,word [edi+ADI_AudioBase]
+        mov     ah,0x74
+        call    ESSREG_Mix_Write
+        mov     eax,[esp+4]
+        mov     al,ah
+        mov     ah,0x76
+        call    ESSREG_Mix_Write
+        pop     edx
+        pop     eax
+.once:  test    byte [edi+EX_S16_Halves],H16_ONCE << H16_A2
         jz      ESSREG_S16_A1_Half.done
         and     byte [edi+EX_S16_Halves],~(H16_ONCE << H16_A2) & 0xFF
         mov     ax,0x78EF
@@ -5153,6 +5223,7 @@ ESSREG_S16_Ack:
         test    byte [edi+EX_S16_Flags],S16_LAST
         jz      .a2
         and     byte [edi+EX_S16_Flags],~(S16_LAST | S16_AUTO) & 0xFF
+        and     byte [edi+EX_S16_Halves],~H16_ALL & 0xFF ; the queued block's
         mov     ax,0xB8FB
         call    ESSREG_S16_And
 .a2:    pop     eax
@@ -5164,6 +5235,7 @@ ESSREG_S16_Ack:
         test    byte [edi+EX_S16_Flags2],S16_LAST
         jz      .ret
         and     byte [edi+EX_S16_Flags2],~(S16_LAST | S16_AUTO) & 0xFF
+        and     byte [edi+EX_S16_Halves],~(H16_ALL << H16_A2) & 0xFF
         mov     ax,0x78EF
         jmp     ESSREG_S16_Mix_And
 .ret:   ret
@@ -5871,14 +5943,24 @@ ESSREG_S16_DMA_State:
         pop     eax
         or      ebp,ebp
         jz      .out
-        VxDCall VDMAD_Get_Virt_State    ; ESI, ECX, DL and DH
+        call    ESSREG_S16_Virt_State   ; ESI, ECX, DL and DH; CF: anew
+        setc    al
         test    dl,DMA_MASKED
-        jz      .go
-        cmp     byte [edi+EX_S16_DMA],0
-        je      .out
-        mov     byte [edi+EX_S16_DMA],0
-        mov     eax,ebp
+        jz      .unmasked
+        cmp     byte [edi+EX_S16_DMA],0 ; masked: the channel it goes to
+        je      .out                    ; too, held where it stands (2),
+        mov     byte [edi+EX_S16_DMA],2 ; as the VM's own channel would
+        mov     eax,ebp                 ; stand
         VxDCall VDMAD_Mask_Channel
+        jmp     .out
+.unmasked:
+        or      al,al                   ; unmasked as it was: it goes on
+        jnz     .go                     ; from where it stands, as esssb16
+        cmp     byte [edi+EX_S16_DMA],2 ; unmasks it; programmed anew,
+        jne     .go                     ; carried over anew
+        mov     byte [edi+EX_S16_DMA],1
+        mov     eax,ebp
+        VxDCall VDMAD_UnMask_Channel
         jmp     .out
 .go:    and     dh,~DMA_16BIT & 0xFF    ; a byte channel's count
         and     dl,~0x2C & 0xFF         ; addresses up, and the transfer's
@@ -5901,6 +5983,41 @@ ESSREG_S16_DMA_State:
 .done:  pop     edi                     ; carried over, after the handler
         mov     byte [edi+EX_S16_DMA],1
 .out:   popad
+        ret
+
+; the VM's 16-bit channel, EAX = its VDMAD handle, EBX = the VM, EDI =
+; ADI: ESI, ECX, DL and DH as VDMAD_Get_Virt_State gives them, but with
+; the region and bytes the VM programmed last (EX_S16_PAddr and
+; EX_S16_PSize), as esssb16 keeps the game's vaddr and vcount. VDMAD's
+; count is the VM's, or once the front answered the VM's reads the one it
+; last answered with (ESSREG_S16_Position), so the VM programmed the
+; channel anew only where VDMAD's address or count differs from those; CF
+; set then, and the programming kept
+ESSREG_S16_Virt_State:
+        VxDCall VDMAD_Get_Virt_State
+        push    eax
+        cmp     byte [edi+EX_S16_VSet],0
+        je      .new
+        cmp     esi,[edi+EX_S16_PAddr]
+        jne     .new
+        cmp     ecx,[edi+EX_S16_PSize]
+        je      .same
+        cmp     byte [edi+EX_S16_VSet],2
+        jne     .new
+        mov     eax,ecx
+        shr     eax,1
+        dec     eax                     ; the count register, in words
+        cmp     ax,[edi+EX_S16_VCount]
+        jne     .new
+.same:  mov     ecx,[edi+EX_S16_PSize]
+        pop     eax
+        clc
+        ret
+.new:   mov     [edi+EX_S16_PAddr],esi
+        mov     [edi+EX_S16_PSize],ecx
+        mov     byte [edi+EX_S16_VSet],1
+        pop     eax
+        stc
         ret
 
 ; the VM read a byte of its 16-bit channel's count (VDMAD's EDX = 1, once
@@ -5941,9 +6058,13 @@ ESSREG_S16_Position:
         mov     esi,1
 .read:  call    ESSREG_S16_To_Handle
         call    ESSREG_Phys_Count       ; ECX = bytes left - 1
-        inc     ecx
+        cmp     cx,0xFFFF               ; at terminal count none, and the
+        jne     .left                   ; VM reads FFFFh, as its own
+        xor     ecx,ecx                 ; channel's count there
+        jmp     short .words
+.left:  inc     ecx
         shr     ecx,1                   ; words left
-        lea     edx,[ecx-1]             ; DL: the low byte the VM reads
+.words: lea     edx,[ecx-1]             ; DL: the low byte the VM reads
         or      esi,esi
         jnz     .keep
         mov     [edi+EX_S16_Low],dl
@@ -5952,7 +6073,10 @@ ESSREG_S16_Position:
         sub     dh,dl
         movzx   edx,dh
         add     ecx,edx
-.set:   add     ecx,ecx                 ; in bytes
+.set:   lea     edx,[ecx-1]             ; the count register it reads,
+        mov     [edi+EX_S16_VCount],dx  ; kept (ESSREG_S16_Virt_State)
+        mov     byte [edi+EX_S16_VSet],2
+        add     ecx,ecx                 ; in bytes
         call    ESSREG_S16_Handle
         or      eax,eax
         jz      .done

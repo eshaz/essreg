@@ -111,7 +111,8 @@ class Conformance:
 
     known = {"dma_ident": {"bytes"}, "play16_long_single": {"spurious"},
              "play16_long_auto": {"spurious"},
-             "play16_long_exit": {"spurious"}}
+             "play16_long_exit": {"spurious"},
+             "play16_long_queued": {"spurious"}}
     audio2 = True
     dma16 = 5
 

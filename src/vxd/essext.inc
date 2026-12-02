@@ -84,7 +84,8 @@ EX_S16_Block8           equ 0x1CA       ; word: the 8-bit block, less one
 EX_S16_Xbits            equ 0x1CC       ; byte: the transfer's bits (BL of
                                         ; ESSREG_S16_Xfer)
 EX_S16_DMA              equ 0x1CD       ; byte: 1 while Audio 1's channel runs
-                                        ; the 16-bit channel's programming
+                                        ; the 16-bit channel's programming,
+                                        ; 2 while the VM's mask holds it
 EX_S16_Stale            equ 0x1CE       ; byte: the view's levels a write of
                                         ; the chip's own registers changed
                                         ; (bit 0 master, then
@@ -115,7 +116,21 @@ EX_S16_Byte             equ 0x211       ; byte: 1 while the high byte of the
                                         ; VM's reading of its 16-bit count
                                         ; is to come (ESSREG_S16_Count_Read)
 EX_S16_Low              equ 0x212       ; byte: that reading's low byte
-ESSREG_ADI_SIZE         equ 0x214       ; ESS allocated E9h
+EX_S16_VSet             equ 0x213       ; byte: 1 while the VM's programming
+                                        ; is kept, 2 once the front answered
+                                        ; its count since (0: none)
+EX_S16_PAddr            equ 0x214       ; dword: the VM's programming of its
+                                        ; 16-bit channel, VDMAD's address
+                                        ; (ESI)
+EX_S16_PSize            equ 0x218       ; dword: and its bytes (ECX), as the
+                                        ; VM programmed them
+                                        ; (ESSREG_S16_Virt_State)
+EX_S16_VCount           equ 0x21C       ; word: the count register the front
+                                        ; last answered the VM with
+EX_S16_QCount           equ 0x220       ; 2 words: Audio 1's and Audio 2's
+                                        ; queued block's counter reload while
+                                        ; H16_QUEUED waits
+ESSREG_ADI_SIZE         equ 0x224       ; ESS allocated E9h
 
 VSB_RESET               equ 0x01        ; the reset port is at 1
 VSB_SPEAKER             equ 0x02        ; the speaker is on (D1h)
@@ -158,8 +173,11 @@ H16_SECOND              equ 0x02        ; the second half plays: its
 H16_ONCE                equ 0x04        ; the transfer ends with this block:
                                         ; the chip's auto-initialize ends at
                                         ; the first half's interrupt
+H16_QUEUED              equ 0x08        ; a block was queued in the first
+                                        ; half: the counter takes it at that
+                                        ; half's end (EX_S16_QCount)
 H16_A2                  equ 4
-H16_ALL                 equ H16_ON | H16_SECOND | H16_ONCE
+H16_ALL                 equ H16_ON | H16_SECOND | H16_ONCE | H16_QUEUED
 
 ; the front's DSP (EX_S16_State), as esssb16.com's S_*
 S16S_FULL               equ 0x01        ; the read latch has a byte

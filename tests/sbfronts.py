@@ -407,6 +407,15 @@ class ChipCard(Card):
 
 # --- ES1869.VXD in a DOS box ---------------------------------------------------
 
+# VDMAD's services that take the VM's handle in EBX (the Windows 95 DDK)
+VM_SERVICES = {0x00040004: "VDMAD_Get_Virt_State",
+               0x00040005: "VDMAD_Set_Virt_State",
+               0x00040007: "VDMAD_Mask_Channel",
+               0x00040008: "VDMAD_UnMask_Channel",
+               0x00040020: "VDMAD_Get_Virt_Count",
+               0x00040021: "VDMAD_Set_Virt_Count"}
+
+
 class VDMAD:
     """VDMAD for one DOS VM: its virtual DMA controllers (`virt`), which its
     port accesses program, and the chip's physical ones (`phys`). A change
@@ -538,8 +547,9 @@ class VDMAD:
     def service(self, svc, emu):
         """a VDMAD service the VxD called; False if it isn't modelled here"""
         import vxdemu
-        from unicorn.x86_const import (UC_X86_REG_EAX, UC_X86_REG_ECX,
-                                       UC_X86_REG_EDX, UC_X86_REG_ESI)
+        from unicorn.x86_const import (UC_X86_REG_EAX, UC_X86_REG_EBX,
+                                       UC_X86_REG_ECX, UC_X86_REG_EDX,
+                                       UC_X86_REG_ESI)
         uc = emu.uc
         if svc == vxdemu.SVC_VDMAD_VIRTUALIZE:  # vxdemu keeps the owner;
             self.on_phys.discard(uc.reg_read(UC_X86_REG_EAX))  # the physical
@@ -555,6 +565,11 @@ class VDMAD:
         n = self.channel(uc.reg_read(UC_X86_REG_EAX))
         c, p = self.virt.ch[n], self.phys.ch[n]
         unit = 2 if c.word else 1
+        if svc in VM_SERVICES:          # these take the VM's handle in EBX
+            ebx = uc.reg_read(UC_X86_REG_EBX)
+            if ebx not in vxdemu.VMS:
+                self.errors.append("%s with EBX %08X" % (
+                    VM_SERVICES[svc], ebx))
         if svc == vxdemu.SVC_VDMAD_GET_VIRT_STATE:
             self._sync(n)
             uc.reg_write(UC_X86_REG_ESI, c.phys())

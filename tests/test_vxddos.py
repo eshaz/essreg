@@ -1282,6 +1282,29 @@ class SoundBlaster16Test(VxDBuilds, unittest.TestCase):
         self.cmd(m, 0xB6, 0x30, 0xFF, 0x0F)
         self.assertEqual(m.hw.ctrl[0xA1], clocks(0x38)[0])  # 9958 Hz
 
+    def test_a_recording_takes_a_running_transfer(self):
+        """a recording takes the DSP while the program's transfer runs:
+        ESS's release resets the chip into Compatibility mode first, where
+        the front's stop sends no register command, and the program's next
+        transfer puts the chip in Extended mode again"""
+        m = self.game()
+        self.cmd(m, 0x41, 0xAC, 0x44)
+        self.cmd(m, 0xC6, 0x00, 0xFF, 0x0F)     # 8-bit, auto-initialized
+        self.assertEqual(m.hw.ctrl[0xB8] & 0x05, 0x05)
+        n = len(m.hw.commands)
+        m.api(VM_SYS, 0x040D)
+        self.assertEqual(self.front(m), 0)
+        after = m.hw.commands[n:]
+        self.assertFalse([c for c in after
+                          if len(c) == 1 and 0xA0 <= c[0] <= 0xBF], after)
+        m.api(VM_SYS, 0x0002, EBX=1, EAX=WIN_AUDIO)
+        m.api(VM_SYS, 0x0003, EBX=1, EAX=WIN_AUDIO)
+        self.assertEqual(self.front(m), VM_DOS)
+        m.hw.ext_mode = False                   # as ESS's reset left it
+        self.cmd(m, 0xC6, 0x00, 0xFF, 0x0F)
+        self.assertTrue(m.hw.ext_mode)
+        self.assertEqual(m.hw.ctrl[0xB8] & 0x05, 0x05)
+
     def test_the_virtual_sound_blaster_is_one_too(self):
         # a recording took the DSP: the program's Sound Blaster 16 commands
         # time its transfers and interrupts the same way

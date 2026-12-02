@@ -479,12 +479,14 @@ stereo, A1h and A2h for the rate as ES1869.DRV computes them from the rate
 generator's value, A4h and A5h for the length in bytes, B6h and B7h for the
 format, B1h and B2h for the interrupt and the DMA request, mixer 71h bit 5
 off, so that A1h means what the front computes, then B8h bit 0. Audio 1's
-channel stays masked over B8h bit 0 (VDMAD_Mask_Channel, where the program's
-channel is unmasked or its 16-bit one carried over) until the front has
-polled the chip for at least 32 us and two sample periods, then
-VDMAD_UnMask_Channel, because the chip loses a byte that comes right at its
-start ([ESS_EXTENDED.md](ESS_EXTENDED.md#a-16-bit-stream-a-byte-off)). A DSP
-reset would take the chip out of Extended mode, so the front emulates the
+channel stays masked over B8h bit 0 (VDMAD_Mask_Channel, with the VM's
+handle in EBX, where the 8237 has the program's channel unmasked, read at
+DEh and 0Fh as `esssb16.com` reads it, or where its 16-bit one is carried
+over and runs unmasked) until the front has polled the chip for at least 32
+us and two sample periods, then VDMAD_UnMask_Channel, because the chip loses
+a byte that comes right at its start
+([ESS_EXTENDED.md](ESS_EXTENDED.md#a-16-bit-stream-a-byte-off)). A DSP reset
+would take the chip out of Extended mode, so the front emulates the
 program's reset: the transfer stops, the chip's interrupt is acknowledged,
 AAh comes back, and the chip stays in Extended mode. The firmware's commands
 that Extended mode doesn't have, the direct DAC and ADC, ADPCM, silence and
@@ -498,7 +500,9 @@ stream in step
 ([ESS_EXTENDED.md](ESS_EXTENDED.md#a-16-bit-stream-a-byte-off)). D9h and DAh
 end the auto-initialize with the block that plays (B8h bit 2). A
 single-cycle transfer of the kind that runs auto-initialized becomes its
-last block, as the firmware queues it.
+last block, as the firmware queues it. A single-cycle block that follows one
+in the same direction goes on from it, and a recording after a playback
+stops the playback first, so that it starts on an empty FIFO.
 
 On Audio 2 (`ESSREG_S16_A2_Xfer`) the front starts the 16-bit playback as
 ES1869.DRV starts its wave output (6:2C1A): 78h at 0, so that the transfer
@@ -528,7 +532,11 @@ is the front's own, which it acknowledges when the program reads 82h or
 acknowledges, keeping it out of 82h, and a single-cycle block's
 auto-initialize ends there, as does the one of a D9h or DAh in the first
 half (`EX_S16_Halves`, as `halves` in `esssb16.com`). A single-cycle block
-queued behind an auto-initialized one keeps the counter as it fits.
+queued behind an auto-initialized one keeps the counter as it fits. One
+queued in a first half keeps its count (`EX_S16_QCount`) until that half's
+interrupt, where the counter reloads for the second half, so that the second
+half plays first, and the acknowledge of the long block's end ends the
+halves.
 
 The whole sequence is about 30 bytes, and four of its registers are read
 first for the bits the front keeps, each read waiting for the chip's answer
@@ -536,9 +544,13 @@ with interrupts off. A game that plays block by block sends a transfer
 command for every block, so the front keeps the chip's registers A0h-BFh
 that it wrote or read since the chip's last reset (`EX_S16_Ctrl`,
 `EX_S16_Known`): a transfer writes only the registers that change and reads
-each of the others once, and a transfer like the last costs B8h twice. The
-work stays in the port trap, where the program waits for it: the chip takes
-each byte within microseconds, and a time-out would start the transfer
+each of the others once, and a transfer like the last costs B8h twice. ESS's
+release of the DSP resets the chip, so the front forgets them there too,
+with its transfers and halves (`ESSREG_S16_Reset_Seen`, from
+`ESSREG_DSP_Restore`), so that its next transfer starts Extended mode again
+rather than write registers that Compatibility mode would take as commands.
+The work stays in the port trap, where the program waits for it: the chip
+takes each byte within microseconds, and a time-out would start the transfer
 later. A chip that takes no byte within the front's polls gets no more
 (`EX_S16_Sick`, `sick` in `esssb16.com`), so that no byte goes where the
 chip waits for another, until its own reset, which comes with the program's
@@ -561,22 +573,29 @@ channel is masked, the DAC's waits masked. Before the command nothing
 follows, so that a DAC channel that the transfer doesn't take never runs the
 16-bit buffer, and when the program programs Audio 1's channel itself, the
 next command carries the 16-bit channel over again (`ESSREG_DMA1`). Masking
-the 16-bit channel masks the DAC's. VDMAD tells the front when the program
-reads the channel's count (`VDMAD_Set_Channel_Callbacks`), and the front
-answers with the DAC channel's count in words (`VDMAD_Get_Phys_Count` and
-`VDMAD_Set_Virt_Count`, `ESSREG_S16_Position`), also at the end of each
-block, so a program that polls the position sees it move. Since 1.26 it
-reads that count until two readings agree within 32 bytes
-(`ESSREG_Phys_Count`), as a reading taken while a byte comes between the
-count's low and high byte is 256 off. Since 1.28 it reads the channel only
-at the program's low byte, keeps that reading's low byte (`EX_S16_Low`), and
-answers the high byte from the same reading, as a Sound Blaster 16's
-controller latches nothing but the program reads both bytes of one count
-(`ESSREG_S16_Count_Read`): VDMAD tells of each byte read, but not of the
-clearing of the flip-flop, so `EX_S16_Byte` takes the bytes in turn from the
-channel's last programming, masking or unmasking. A reading of each byte,
-with Windows running another VM between the two, could step back by the
-bytes played meanwhile. Mixer 81h picks the 16-bit channel: the one
+the 16-bit channel masks the DAC's where it stands (`EX_S16_DMA` 2), and the
+unmask goes on from there unless the program programmed the channel anew.
+Since 1.30 the front keeps the program's region and length (`EX_S16_PAddr`,
+`EX_S16_PSize`, `ESSREG_S16_Virt_State`) to tell the two apart, because its
+own answers overwrite VDMAD's virtual count: a state at the unmask is new
+programming only where its address differs, or its length differs from both
+the one kept and the count answered last (`EX_S16_VCount`). VDMAD tells the
+front when the program reads the channel's count
+(`VDMAD_Set_Channel_Callbacks`), and the front answers with the DAC
+channel's count in words (`VDMAD_Get_Phys_Count` and `VDMAD_Set_Virt_Count`,
+`ESSREG_S16_Position`), also at the end of each block, so a program that
+polls the position sees it move, and FFFFh at the terminal count, as the
+8237 reads. Since 1.26 it reads that count until two readings agree within
+32 bytes (`ESSREG_Phys_Count`), as a reading taken while a byte comes
+between the count's low and high byte is 256 off. Since 1.28 it reads the
+channel only at the program's low byte, keeps that reading's low byte
+(`EX_S16_Low`), and answers the high byte from the same reading, as a Sound
+Blaster 16's controller latches nothing but the program reads both bytes of
+one count (`ESSREG_S16_Count_Read`): VDMAD tells of each byte read, but not
+of the clearing of the flip-flop, so `EX_S16_Byte` takes the bytes in turn
+from the channel's last programming, masking or unmasking. A reading of each
+byte, with Windows running another VM between the two, could step back by
+the bytes played meanwhile. Mixer 81h picks the 16-bit channel: the one
 `SoundBlaster16DMA` names, or none, when the program plays 16-bit sound
 through the 8-bit channel, which it programs itself. Another channel only
 reads back, because the VxD has just the one from VDMAD.
@@ -819,7 +838,7 @@ it by hand:
    `ES1869VX.ORG` in the same directory, the name essinst uses too.
 2. Copy `build\ES1869.VXD` over `C:\WINDOWS\SYSTEM\ES1869.VXD`.
 3. Restart Windows. essctl's *Device information* page now shows "Register
-   API: version 1.29".
+   API: version 1.30".
 
 If sound stops working, run `essinst /restore`. If Windows doesn't start,
 restart, press F8 at "Starting Windows 95", choose *Command prompt only*,

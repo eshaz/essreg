@@ -74,9 +74,11 @@ of the chip and the DMA controllers:
   that plays, and SETTLE polls +Ch 64 + 22528 / v times, v the rate
   generator's value, then unmasks what HOLD masked. The game's own channel
   is held only where its mask reads back unmasked at 0Fh, and the chipset
-  gives the mask back, with DEh bit 0, the cascade, clear. The VxD holds
-  through VDMAD (VDMAD_Mask_Channel and VDMAD_UnMask_Channel), for the
-  program's channel while its virtual state is unmasked.
+  gives the mask back, with DEh bit 0, the cascade, clear. The VxD reads the
+  8237 the same way, since VDMAD's virtual state doesn't show the mask that
+  a terminal count sets, and holds through VDMAD (VDMAD_Mask_Channel and
+  VDMAD_UnMask_Channel, with the VM's handle); of a 16-bit transfer, it
+  holds the channel that carries it only while that runs unmasked.
 * **PACE**: Audio 2 runs on the game's 16-bit channel, muted, so that the
   channel's count moves while Audio 1 plays: M(71h) with bits 4, 1 and 0
   clear, for Audio 1's clock without 4x or the FM mix, M(7Ch, 0), M(7Ah)
@@ -177,18 +179,19 @@ and a length. Each becomes a transfer of its kind (`xfer`,
    8-bit channel of its own and the game a 16-bit channel. Everything else
    goes to Audio 1. A 16-bit transfer on Audio 1 stops Audio 2's first, and
    one on Audio 2 stops Audio 1's 16-bit one.
-3. **Audio 1.** Unless it runs a single-cycle block, Audio 1 stops first,
-   R(B8h) with bit 0 clear if it runs, then FIFO. COMP and SICK lead to
-   RESET, and a chip that isn't EXT gets C6h and D1h. Then come R(A4h) and
-   R(A5h) with minus the bytes, R(B8h) stopped, with auto-initialize (bit
-   2), the ADC (bit 3) and the DMA's direction (bit 1), R(B9h) for the
-   transfer type, R(A8h) bits 1:0 for mono or stereo, R(A1h) and R(A2h) for
-   the rate, and B6h and B7h for the format. A changed format starts with
-   FIFO, then R(B6h), R(B7h) 51h (71h for B6h 00h), and R(B7h) with the
-   format. Then R(B1h) and R(B2h) with bits 6 and 4 set, mixer 71h for the
-   DACs' mode, the DMA with HOLD, R(B8h) with bit 0 set, SETTLE, and PACE
-   where it paces ([The 16-bit channel](#the-16-bit-channel)). Of the
-   registers, only those that change are written. Audio 1 is RUN.
+3. **Audio 1.** Unless it runs a single-cycle block in the same direction,
+   playback or recording (R(B8h) bit 3), Audio 1 stops first, R(B8h) with
+   bit 0 clear if it runs, then FIFO. COMP and SICK lead to RESET, and a
+   chip that isn't EXT gets C6h and D1h. Then come R(A4h) and R(A5h) with
+   minus the bytes, R(B8h) stopped, with auto-initialize (bit 2), the ADC
+   (bit 3) and the DMA's direction (bit 1), R(B9h) for the transfer type,
+   R(A8h) bits 1:0 for mono or stereo, R(A1h) and R(A2h) for the rate, and
+   B6h and B7h for the format. A changed format starts with FIFO, then
+   R(B6h), R(B7h) 51h (71h for B6h 00h), and R(B7h) with the format. Then
+   R(B1h) and R(B2h) with bits 6 and 4 set, mixer 71h for the DACs' mode,
+   the DMA with HOLD, R(B8h) with bit 0 set, SETTLE, and PACE where it paces
+   ([The 16-bit channel](#the-16-bit-channel)). Of the registers, only those
+   that change are written. Audio 1 is RUN.
 4. **Audio 2.** M(78h, 0), M(74h) and M(76h) with minus the bytes, M(70h)
    and M(72h) for the rate, M(7Ch) for the voice level, M(7Ah) for the
    interrupt and the format, mixer 71h for the DACs' mode and Audio 2's own
@@ -199,8 +202,12 @@ and a length. Each becomes a transfer of its kind (`xfer`,
 An engine stays RUN when its single-cycle block ends: the chip stops by
 itself, and the engine is IDLE again only with the next transfer that stops
 it or the game's reset. A single-cycle block that follows one in the same
-format on Audio 1 goes on from it without FIFO, because the FIFO still holds
-the last block's end, and 82h names the ended block's interrupt by its kind.
+format and direction on Audio 1 goes on from it without FIFO, because the
+FIFO still holds the last block's end, and 82h names the ended block's
+interrupt by its kind. A recording after a playback starts on an empty FIFO,
+as on the card, where the DSP lets the last stream go: otherwise the
+playback's end, which the chip hadn't played yet, would come first in the
+recording (`play_then_record8`).
 
 HOLD and SETTLE keep the DMA's bytes away from Audio 1 while its start
 settles. The start's first byte, when it comes within a few microseconds of
@@ -215,8 +222,12 @@ SETTLE's time too, since the trap returns only after it.
 A 16-bit block of more than 32768 samples starts in halves (`half_count`):
 the counter gets half the block's bytes, the chip auto-initializes also for
 a single-cycle block, and the halves are ON, with ONCE for a single-cycle
-block. A queued block keeps the counter as its bytes fit, and the halves
-end.
+block. A block queued in the second half keeps the counter as its bytes fit,
+and the halves end. One queued in the first half is QUEUED: its count waits
+(`qcount`, `EX_S16_QCount`) and goes into the counter at the first half's
+interrupt, where the counter reloads for the second half, so that the second
+half plays before it (`play16_long_queued`). The acknowledge of the long
+block's end, where the queued block's turn comes, ends the halves.
 
 ### Pause, continue and the end of auto-initialize
 
@@ -300,6 +311,20 @@ game's channel is MASKED. The engine's channel follows the game's mask and
 unmask while a 16-bit transfer runs, and an unmask after new programming
 carries it over. The game's reads of the address and count answer those of
 the engine's channel, in words, the high byte from the read of the low byte.
+
+In a DOS box VDMAD keeps the game's channel virtual and tells the VxD of
+each unmask and each read of the count, and the VxD's answers overwrite
+VDMAD's virtual count. So the VxD keeps the game's programming itself
+(`EX_S16_PAddr` and `EX_S16_PSize`, with `EX_S16_VSet`), as the TSR keeps
+its `vaddr` and `vcount`: the state that VDMAD gives at an unmask is new
+programming only where its address differs, or its size differs from both
+the one kept and the count answered last. A mask of the game's channel while
+a 16-bit transfer runs masks the engine's channel where it stands
+(`EX_S16_DMA` 2), and the unmask goes on from there, unless the game
+programmed the channel anew, which carries it over anew. At the terminal
+count the VxD answers FFFFh, as the 8237 reads. The address that the game
+reads stays as VDMAD keeps it, since a write of VDMAD's virtual address
+would read as new programming at the next unmask ([SB16.md](SB16.md)).
 
 With READBACK, the front reads the game's channel back at each 16-bit
 command, with the controller's flip-flop cleared before and after, once it

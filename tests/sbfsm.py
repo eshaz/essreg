@@ -38,8 +38,10 @@ F_LAST, F_PAUSE, F_RESET = 0x20, 0x40, 0x80
 S_FULL, S_HELD, S_UART, S_MIDI = 0x01, 0x02, 0x04, 0x08
 S_COMP, S_WARM, S_SPKR, S_T16 = 0x10, 0x20, 0x40, 0x80
 # a 16-bit block of more than 32768 samples in halves
-H_ON, H_SECOND, H_ONCE, H_A2 = 0x01, 0x02, 0x04, 4
-H_ALL = H_ON | H_SECOND | H_ONCE
+# (H_QUEUED: a block queued in the first half, whose count the counter
+# takes at that half's end, qcount)
+H_ON, H_SECOND, H_ONCE, H_QUEUED, H_A2 = 0x01, 0x02, 0x04, 0x08, 4
+H_ALL = H_ON | H_SECOND | H_ONCE | H_QUEUED
 # the game's 16-bit channel
 V_MASK, V_FF, V_NEW, V_LIVE, V_PACE = 0x01, 0x02, 0x04, 0x08, 0x20
 V_PEND = 0x40               # PENDING: the carry-over waits for the unmask
@@ -699,7 +701,11 @@ class Front:
                 self.a2_xfer(si, bl, mode)
                 return
             self.a2_stop()
-        if self.flags & (F_RUN | F_AUTO) != F_RUN:
+        # a single-cycle block goes on from the last one's FIFO, but a
+        # recording after a playback, or the other way round, starts on an
+        # empty one (B8h bit 3, as the last transfer left it)
+        if self.flags & (F_RUN | F_AUTO) != F_RUN or \
+                (self.ctrl[0xB8] ^ bl) & 0x08:
             self.a1_stop()
         self.ensure_ext()
         self.flags = ((bl | F_RUN) & (F_16 | F_RUN | F_AUTO)) | \
@@ -812,7 +818,12 @@ class Front:
         return True
 
     def a1_count(self, si, bl, queued=False):
-        """A4h and A5h: minus the bytes, or half of them in halves"""
+        """A4h and A5h: minus the bytes, or half of them in halves; a
+        block queued in a first half waits for that half's end (a1_half)"""
+        if queued and self.halves & (H_ON | H_SECOND) == H_ON:
+            self.qcount[0] = -(si * 2) & 0xFFFF
+            self.halves |= H_QUEUED
+            return
         if not queued and self.flags & F_16 and self.half_count(0, si, bl):
             n = si
         else:
@@ -823,7 +834,12 @@ class Front:
         self.reg_set(0xA5, n >> 8)
 
     def a2_count(self, si, bl, queued=False):
-        """74h and 76h: minus the bytes, or half of them in halves"""
+        """74h and 76h: minus the bytes, or half of them in halves; a
+        block queued in a first half waits for that half's end (a2_half)"""
+        if queued and (self.halves >> H_A2) & (H_ON | H_SECOND) == H_ON:
+            self.qcount[1] = -(si * 2) & 0xFFFF
+            self.halves |= H_QUEUED << H_A2
+            return
         if not queued and self.half_count(H_A2, si, bl):
             n = si
         else:
@@ -1164,6 +1180,10 @@ class Front:
             return False
         self.chip_in(self.port_of(0x0E))
         self.halves |= H_SECOND
+        if self.halves & H_QUEUED:
+            self.halves &= ~H_QUEUED & 0xFF
+            self.reg_set(0xA4, self.qcount[0] & 0xFF)
+            self.reg_set(0xA5, self.qcount[0] >> 8)
         if self.halves & H_ONCE:
             self.halves &= ~H_ONCE & 0xFF
             self.reg_and(0xB8, 0xFB)
@@ -1174,6 +1194,10 @@ class Front:
             return False
         self.mix_and(0x7A, 0x7F)
         self.halves |= H_SECOND << H_A2
+        if self.halves & (H_QUEUED << H_A2):
+            self.halves &= ~(H_QUEUED << H_A2) & 0xFF
+            self.mix_write(0x74, self.qcount[1] & 0xFF)
+            self.mix_write(0x76, self.qcount[1] >> 8)
         if self.halves & (H_ONCE << H_A2):
             self.halves &= ~(H_ONCE << H_A2) & 0xFF
             self.mix_and(0x78, 0xEF)
@@ -1191,12 +1215,14 @@ class Front:
                 self.pace_stop()
             if self.flags & F_LAST:
                 self.flags &= ~(F_LAST | F_AUTO) & 0xFF
+                self.halves &= ~H_ALL & 0xFF    # the queued block's own
                 self.reg_and(0xB8, 0xFB)
         if a2 & kind:
             self.mix_and(0x7A, 0x7F)
             self.halves &= ~(H_SECOND << H_A2) & 0xFF
             if self.flags2 & F_LAST:
                 self.flags2 &= ~(F_LAST | F_AUTO) & 0xFF
+                self.halves &= ~(H_ALL << H_A2) & 0xFF
                 self.mix_and(0x78, 0xEF)
 
     # --- the mixer -------------------------------------------------------------
@@ -1372,6 +1398,8 @@ class FSMCard(TSRCard):
                      "mwords"):
             s[name] = m.data16(name)
         s["vchan"] = list(m.mem(m.addr("vchan"), 4))
+        q = m.mem(m.addr("qcount"), 4)
+        s["qcount"] = [q[0] | q[1] << 8, q[2] | q[3] << 8]
         s["vpage"] = m.data8("vpage")
         s["vmode"] = m.data8("vmode")
         s["vhigh"] = m.data8("vhigh")

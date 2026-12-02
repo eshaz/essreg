@@ -314,12 +314,12 @@ def careful_isr(card):
     card.blocks += 1
 
 
-def _long16(card, cmd, blocks, d9_us=None):
+def _long16(card, cmd, blocks, d9_us=None, queue_us=None):
     """a 16-bit block of 33000 samples, longer than the chip's counter
     holds in bytes, over an auto-initialized buffer of 16384 samples, as
     Pinball Fantasies' driver plays a long block over a short buffer;
-    D9h after d9_us. The frames played in all count where the playback
-    ends"""
+    D9h after d9_us, or a single-cycle B0h of 1000 samples queued after
+    queue_us. The frames played in all count where the playback ends"""
     prepare(card)
     card.isr = careful_isr
     card.spurious = 0
@@ -335,6 +335,9 @@ def _long16(card, cmd, blocks, d9_us=None):
         if d9_us is not None and t >= d9_us:
             write(card, 0xD9)
             d9_us = None
+        if queue_us is not None and t >= queue_us:
+            write(card, 0xB0, 0x30, (1000 - 1) & 0xFF, (1000 - 1) >> 8)
+            queue_us = None
     card.wait(30000)
     flat = [s for f in played(card) for s in f]
     out = {"blocks": card.blocks, "seen": card.seen,
@@ -359,6 +362,17 @@ def play16_long_auto(card):
     of each"""
     reset(card)
     return _long16(card, 0xB6, 2)
+
+
+@scene
+def play16_long_queued(card):
+    """a single-cycle block of 1000 samples queued in the first half of
+    an auto-initialized long block: the long block plays to its end, its
+    interrupt there, then the queued block's"""
+    reset(card)
+    out = _long16(card, 0xB6, 2, queue_us=100000)
+    out["frames"] = len(card.played)
+    return out
 
 
 @scene
@@ -1133,6 +1147,37 @@ def rec8_legacy(card):
     """an SB 2.0 driver's recording: the time constant, then 24h"""
     return _record(card, 0x24, (0xDB, 0x05), 1, 1500, (8, False, False),
                    tc=0xA5)
+
+
+@scene
+def play_then_record8(card):
+    """a 14h block whose handler starts a 24h recording in the same format
+    before it acknowledges, as a program that plays a prompt and then
+    listens does: the recording holds what the ADC heard, none of the
+    playback's bytes that were still on their way to the DAC, as the DSP
+    lets the last stream go"""
+    prepare(card)
+    reset(card)
+    card.poke(BUF8, bytes(range(256)) * 4)
+    card.poke(BUF, b"\x5A" * 1500)
+    card.record_from(ramp())
+
+    def isr(c):
+        c.marks.append(len(c.played))
+        c.out(BASE + 4, 0x82)
+        c.seen.append(c.inp(BASE + 5))
+        if c.blocks == 0:
+            program_dma(c, 1, BUF, 1500, auto=False, record=True)
+            write(c, 0x24, 0xDB, 0x05)
+        c.inp(BASE + 0x0E)
+        c.blocks += 1
+    card.isr = isr
+    program_dma(card, 1, BUF8, 1024, auto=False)
+    write(card, 0x40, 0xA5, 0x14, 0xFF, 0x03)
+    ok = wait_blocks(card, 2)
+    card.wait(2000)
+    return {"ok": ok, "unbroken": unbroken(card.peek(BUF, 1500), 8, False,
+                                           False)}
 
 
 # --- the mixer -------------------------------------------------------------------

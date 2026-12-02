@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_vxdext import HAVE_UNICORN, have_nasm  # noqa: E402
 from sb16 import rate_to_v, tc_to_v  # noqa: E402
 from sbgame import (BASE, reset, write, read, read_all, mixer,  # noqa: E402
-                    program_dma)
+                    program_dma, dma_count)
 
 if HAVE_UNICORN:
     from sbfronts import (TSRCard, VxDCard, DOS_MIXER, F_ESS,  # noqa: E402
@@ -464,6 +464,80 @@ class FrontChecks:
         program_dma(c, 5, 0x50000, 4096)
         self.assertEqual(chip.dma[1]["page"], 0x05)
         self.assertFalse(chip.dma[1]["mask"])
+        self.assertClean()
+
+    def test_carried_again_after_an_8bit_sound(self):
+        """a 16-bit transfer whose count the game read, an 8-bit sound on
+        Audio 1, which ends it, then the 16-bit command again on the
+        channel as the game programmed it: carried over with the game's own
+        region and length, not the count it last read"""
+        c, chip = self.c, self.chip
+        program_dma(c, 5, 0x24680, 8192)        # 4096 words
+        write(c, 0x41, 0xAC, 0x44, 0xB6, 0x30, 0xFF, 0x07)
+        self.assertEqual(chip.dma[1]["count"], 8191)
+        c.wait(3000)
+        dma_count(c, 5)
+        program_dma(c, 1, 0x60000, 1024)
+        write(c, 0xC0, 0x00, 0xFF, 0x01)        # 512 bytes, single-cycle
+        c.wait(5000)
+        write(c, 0xB6, 0x30, 0xFF, 0x07)
+        self.assertEqual((chip.dma[1]["page"], chip.dma[1]["addr"],
+                          chip.dma[1]["count"]), (0x02, 0x4680, 8191))
+        self.assertClean()
+
+    def test_masked_midway(self):
+        """the game masks its 16-bit channel in the middle of a transfer
+        and unmasks it again: the channel that carries it masks, and goes
+        on from where it stood, as the game's own channel would"""
+        c, chip = self.c, self.chip
+        program_dma(c, 5, 0x24680, 8192)
+        write(c, 0x41, 0xAC, 0x44, 0xB6, 0x30, 0xFF, 0x07)
+        c.wait(10000)
+        c.out(0xD4, 0x05)
+        self.assertTrue(chip.dma[1]["mask"])
+        at = chip.dmac.ch[1].addr
+        self.assertGreater(at, 0x4680 + 512)
+        c.wait(5000)
+        c.out(0xD4, 0x01)
+        self.assertFalse(chip.dma[1]["mask"])
+        # where it stood, and the request that was going on at the mask
+        self.assertIn(chip.dmac.ch[1].addr - at, range(0, 5))
+        self.assertEqual(chip.dma[1]["count"], 8191)
+        c.wait(5000)
+        self.assertGreater(chip.dmac.ch[1].addr, at)
+        self.assertClean()
+
+    def test_count_at_the_end(self):
+        """a single-cycle block of the whole buffer on a single-cycle
+        16-bit channel: once it ended, the count reads FFFFh, as the
+        channel's own does at terminal count"""
+        c = self.c
+        program_dma(c, 5, 0x24680, 2048, auto=False)
+        write(c, 0x41, 0xAC, 0x44, 0xB0, 0x30, 0xFF, 0x03)
+        c.wait(20000)
+        self.assertEqual(dma_count(c, 5), 0xFFFF)
+        self.assertClean()
+
+    def test_a_block_after_terminal_count(self):
+        """a single-cycle 8-bit block on a single-cycle channel, which the
+        8237 masks at its terminal count, then the next block's command
+        before the game programs the channel again: the start leaves the
+        channel masked, so that no byte comes from past the buffer, and it
+        plays once the game programs it"""
+        c, chip = self.c, self.chip
+        program_dma(c, 1, 0x60000, 512, auto=False)
+        write(c, 0x40, 0xA5, 0x14, 0xFF, 0x01)  # 512 bytes
+        c.wait(80000)
+        ch = chip.dmac.ch[1]
+        self.assertTrue(ch.masked)
+        addr = ch.addr
+        write(c, 0x14, 0xFF, 0x01)
+        c.wait(3000)
+        self.assertTrue(ch.masked)
+        self.assertEqual(ch.addr, addr)
+        program_dma(c, 1, 0x60000, 512, auto=False)
+        c.wait(3000)
+        self.assertNotEqual(ch.addr, 0x0000)
         self.assertClean()
 
     # --- Audio 2 on channel 3: the 16-bit playback's -------------------------

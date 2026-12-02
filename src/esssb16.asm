@@ -120,8 +120,11 @@ H_SECOND        equ 0x02        ; the second half plays: its interrupt is
 H_ONCE          equ 0x04        ; the transfer ends with this block: the
                                 ; chip's auto-initialize ends at the first
                                 ; half's interrupt
+H_QUEUED        equ 0x08        ; a block was queued in the first half:
+                                ; the counter takes it at that half's end
+                                ; (qcount), after the second half
 H_A2            equ 4
-H_ALL           equ H_ON | H_SECOND | H_ONCE
+H_ALL           equ H_ON | H_SECOND | H_ONCE | H_QUEUED
 
 ; what Windows changed (wflags), and /3
 W_FRESH         equ 0x01        ; Windows started or ended since the last
@@ -243,6 +246,8 @@ mlog:           db 0            ; 1: carried over since a copy run again
                                 ; last said it (copy_last)
 xbits:          db 0            ; the transfer's bits (xfer's BL)
 halves:         db 0            ; H_* of Audio 1, and of Audio 2 << H_A2
+qcount:         dw 0, 0         ; Audio 1's and Audio 2's queued block's
+                                ; counter reload while H_QUEUED waits
 sick:           db 0            ; 1: the chip took no byte, and gets none
                                 ; until its own reset (dsp_put)
 wflags:         db 0            ; W_*
@@ -1531,9 +1536,13 @@ xfer:
 .a1:    mov     al,[V(flags)]           ; anew, Audio 1 stops and its FIFO
         and     al,F_RUN | F_AUTO       ; empties (a1_stop), so that
         cmp     al,F_RUN                ; nothing of another stream plays
-        je      .ext                    ; in this one's format; a
-        call    a1_stop                 ; single-cycle block goes on from
-.ext:   call    ensure_ext              ; the last (a1_format)
+        jne     .stop                   ; in this one's format; a
+        mov     al,[V(ctrl)+0x17]       ; single-cycle block goes on from
+        xor     al,bl                   ; the last (a1_format), but in the
+        test    al,0x08                 ; other direction (B8h bit 3) it
+        jz      .ext                    ; starts on an empty FIFO too
+.stop:  call    a1_stop
+.ext:   call    ensure_ext
         mov     al,bl                   ; F_16 and F_AUTO from BL
         or      al,F_RUN
         and     al,F_16 | F_RUN | F_AUTO
@@ -1691,7 +1700,16 @@ a2_count:
         call    half_count
         jc      .bytes
 .queued:
-        and     byte [V(halves)],~(H_ALL << H_A2) & 0xFF
+        mov     al,[V(halves)]          ; as Audio 1's (a1_count, a2_half)
+        and     al,(H_ON | H_SECOND) << H_A2
+        cmp     al,H_ON << H_A2
+        jne     .clear
+        shl     si,1
+        neg     si
+        mov     [V(qcount)+2],si
+        or      byte [V(halves)],H_QUEUED << H_A2
+        ret
+.clear: and     byte [V(halves)],~(H_ALL << H_A2) & 0xFF
         shl     si,1
 .bytes: neg     si
         mov     ax,si
@@ -1809,7 +1827,16 @@ a1_count:
         call    half_count
         jc      .bytes
 .queued:
-        and     byte [V(halves)],~H_ALL & 0xFF
+        mov     al,[V(halves)]          ; queued in a first half: the
+        and     al,H_ON | H_SECOND      ; second half plays first, and the
+        cmp     al,H_ON                 ; counter takes the queued block at
+        jne     .clear                  ; the first half's end (a1_half)
+        shl     si,1
+        neg     si
+        mov     [V(qcount)],si
+        or      byte [V(halves)],H_QUEUED
+        ret
+.clear: and     byte [V(halves)],~H_ALL & 0xFF
         test    byte [V(flags)],F_16
         jz      .bytes
         shl     si,1
@@ -2474,7 +2501,17 @@ a1_half:
         call    port_of
         call    chip_in
         or      byte [V(halves)],H_SECOND
-        test    byte [V(halves)],H_ONCE
+        btr     word [V(halves)],3      ; H_QUEUED: the counter's reload
+        jnc     .once                   ; after the second half is the
+        mov     ax,[V(qcount)]          ; queued block's
+        push    ax
+        mov     ah,0xA4
+        call    reg_set
+        pop     ax
+        mov     al,ah
+        mov     ah,0xA5
+        call    reg_set
+.once:  test    byte [V(halves)],H_ONCE
         jz      .done
         and     byte [V(halves)],~H_ONCE & 0xFF
         mov     ax,0xB8FB
@@ -2495,7 +2532,17 @@ a2_half:
         mov     ax,0x7A7F
         call    mix_and
         or      byte [V(halves)],H_SECOND << H_A2
-        test    byte [V(halves)],H_ONCE << H_A2
+        btr     word [V(halves)],7      ; H_QUEUED << H_A2
+        jnc     .once
+        mov     ax,[V(qcount)+2]
+        push    ax
+        mov     ah,0x74
+        call    mix_write
+        pop     ax
+        mov     al,ah
+        mov     ah,0x76
+        call    mix_write
+.once:  test    byte [V(halves)],H_ONCE << H_A2
         jz      a1_half.done
         and     byte [V(halves)],~(H_ONCE << H_A2) & 0xFF
         mov     ax,0x78EF
@@ -2524,6 +2571,7 @@ ack:
 .last:  btr     word [V(flags)],F_LAST_BIT
         jnc     .a2
         and     byte [V(flags)],~F_AUTO & 0xFF
+        and     byte [V(halves)],~H_ALL & 0xFF  ; the queued block's own
         mov     ax,0xB8FB
         call    reg_and
 .a2:    pop     ax
@@ -2535,6 +2583,7 @@ ack:
         btr     word [V(flags2)],F_LAST_BIT
         jnc     .ret
         and     byte [V(flags2)],~F_AUTO & 0xFF
+        and     byte [V(halves)],~(H_ALL << H_A2) & 0xFF
         mov     ax,0x78EF
         jmp     mix_and
 .ret:   ret
@@ -4565,7 +4614,7 @@ emm_device:     db "EMMXXXX0", 0
 emm_device2:    db "EMMQXXX0", 0
 blaster_name:   db "BLASTER=", 0
 
-banner:         db "esssb16 1.5: a Sound Blaster 16 for DOS games on the ES1869", 13, 10, "$"
+banner:         db "esssb16 1.6: a Sound Blaster 16 for DOS games on the ES1869", 13, 10, "$"
 usage:          db "usage: esssb16 [/A220] [/H5|/H6|/H7|/H0] [/20|/21|/23|/2-] [/S] [/F0|/F1]", 13, 10
                 db "       [/O0|/O1] [/3]", 13, 10
                 db "  /A  the card's base, else BLASTER's A (220)", 13, 10
