@@ -12,6 +12,11 @@
 ; after ESS's mixer reset (es_restore_mixer), so that the chip holds it
 ; from the start and not only from the first playback.
 ;
+; With FMKeepsDAC, the music DAC that ESS's code gives to I2S at the
+; device's enable and at the MPU-401 release stays FM's unless I2S data
+; came in (fmdac.asm); es_dac_enable and es_dac_si leave dev+117h at 1
+; there, and the enable puts the Synth volume in 36h (es_synth_vol).
+;
 ; (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
 ;
 ; Licensed under GPL Version 3.0
@@ -29,13 +34,49 @@ es_read_config:
         pop     bp
         retf    2
 
-; far calls into segment 1: each site has its own relocation record
+; far calls into segments 1 and 5: each site has its own relocation record
 ; (settings_relocs), in segment 3's table
 %assign SET_NREL 0
 %macro callf1 1                         ; the target
 %assign SET_NREL SET_NREL + 1
         callf   %1, ..@SET_R%[SET_NREL], 0xFFFF
 %endmacro
+%assign SET_NREL5 0
+%macro callf5 1
+%assign SET_NREL5 SET_NREL5 + 1
+        callf   %1, ..@SET_S%[SET_NREL5], 0xFFFF
+%endmacro
+
+; in place of mov byte [si+117h],0 at the MPU-401 release (3:4FDD), as
+; push cs, call and nop, far: 1 where FM kept the music DAC (es_fm_dac),
+; else ESS's 0.  SI = the device; keeps every register
+es_dac_si:
+        mov     byte [si+DEV_FM_DAC],0
+        test    byte [si+DAC_STATE],DACF_KEPT
+        jz      .out
+        inc     byte [si+DEV_FM_DAC]
+.out:   retf
+
+; the same at the device's enable (3:4BE2), and where FM kept the DAC, the
+; Synth volume in 36h, where ESS's mixer restore put the IIS line's
+es_dac_enable:
+        push    cs
+        call    es_dac_si
+        test    byte [si+DAC_STATE],DACF_KEPT
+        jz      .out
+        push    ax
+        push    bx
+        push    cx
+        push    dx
+        push    es
+        push    si
+        callf5  es_synth_vol
+        pop     es
+        pop     dx
+        pop     cx
+        pop     bx
+        pop     ax
+.out:   retf
 
 ; in place of restore_mixer_state(dev) in hw_init (3:4897), far pascal:
 ; ESS's levels back, then 71h with the DACs' mode from SYSTEM.INI while the
@@ -106,6 +147,11 @@ es_read_ini:
 %assign i 1
 %rep SET_NREL
         reloc 2, 0, ..@SET_R%[i], 0x0001, 0x0000
+%assign i i + 1
+%endrep
+%assign i 1
+%rep SET_NREL5
+        reloc 2, 0, ..@SET_S%[i], 0x0005, 0x0000
 %assign i i + 1
 %endrep
 %endmacro

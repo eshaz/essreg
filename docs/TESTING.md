@@ -269,9 +269,9 @@ and stop at the first surprise. Each step says what you should see.
       is in use, and `MY.INI` is unchanged, down to its date.
 5. Test who gets the music DAC.
    1. Play a MIDI file in Media Player and stop it. The *3-D, mic, MONO,
-      I2S* page shows *I2S drives music DAC* on, because ESS's driver gives
-      the DAC back to I2S. *Device information* says "I2S has it while no
-      MIDI program is open".
+      I2S* page shows *I2S drives music DAC* off, and *Device information*
+      says "FM keeps it unless I2S data comes in". With `FMKeepsDAC=0`, as
+      with ESS's driver, it shows it on.
    2. Choose Options > *FM keeps the music DAC*. The check box on the page
       goes off, and *Device information* says "FM keeps it".
    3. Restart Windows, then play and stop a MIDI file again. *I2S drives

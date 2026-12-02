@@ -396,11 +396,13 @@ records, the driver does three more things:
   already the FM's. When the recording stops, it puts both bits back as they
   were. If a MIDI program opened or closed the FM driver in the meantime,
   bit 0 follows what ESS's driver would have set.
-* ESS's driver gives the music DAC to I2S when a MIDI program closes the FM
-  driver (5:206D) and when the MPU-401 notification lets it go (3:4FD8).
-  Both writes go through `es_fm_dac`, which keeps the DAC on FM until the
-  recording stops, while ESS's code does the rest of its work there as
-  before.
+* ESS's driver gives the music DAC to I2S when the device is enabled
+  (3:4BDD), when a MIDI program closes the FM driver (5:206D) and when the
+  MPU-401 notification lets it go (3:4FD8). The writes go through
+  `es_fm_dac`, which keeps the DAC on FM until the recording stops, while
+  ESS's code does the rest of its work there as before. With `FMKeepsDAC`
+  the DAC stays FM's there anyway unless I2S data came in
+  ([DRIVER_CONFIG.md](DRIVER_CONFIG.md#62-es1869drv)).
 * It turns ESS's DC drift removal off (bit 0 of the device's flags at 2Ah),
   because it would subtract the first block's average from every sample, and
   it puts the setting back when the device closes.

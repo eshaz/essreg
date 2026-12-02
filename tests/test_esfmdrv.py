@@ -635,8 +635,8 @@ class SustainTest(unittest.TestCase):
     def test_status_block_version(self):
         # 3 was an earlier build's pedal times, 4 added the settings, 5
         # the OPL3 device, 6 its bank file, 7 its headroom and MpcSongs, 8
-        # each device's counts of its session
-        self.assertEqual(self.emu("fixed").fix_state()["version"], 8)
+        # each device's counts of its session, 9 fix_opts2
+        self.assertEqual(self.emu("fixed").fix_state()["version"], 9)
 
 
 # General MIDI (esfmgm.asm): device fields, esfmdev.inc
@@ -1350,6 +1350,8 @@ OPT = {k: 1 << i for i, k in enumerate(SETTINGS[:12])}
 OPT["BankSettings"] = 0x2000    # after OPT_OPL3_DRV
 OPT["MpcSongs"] = 0x4000
 OPT_DEFAULT, OPT_READ = 0x6FFF, 0x8000
+# Opl3Release=, read after them, a bit of fix_opts2 (status block 9)
+OPT2_RELEASE = OPT2_DEFAULT = 0x0001
 # Opl3Headroom=, read after the bits: its default in dB, and what the
 # driver makes of a value, the chip's 0.75 dB steps (fix_opl3_att)
 HEADROOM_DB = 6
@@ -1390,10 +1392,11 @@ class SettingsTest(unittest.TestCase):
         e = self.started(open_it=False)
         self.assertEqual(e.fix_state()["opts"], OPT_DEFAULT | OPT_READ)
         self.assertEqual(e.int_reads, [("SYSTEM.INI", "ESFM.DRV", k, 1)
-                                       for k in SETTINGS] +
+                                       for k in SETTINGS + ["Opl3Release"]] +
                          [("SYSTEM.INI", "ESFM.DRV", "Opl3Headroom",
                            HEADROOM_DB)])
         self.assertEqual(e.fix_state()["opl3_att"], HEADROOM)
+        self.assertEqual(e.fix_state()["opts2"], OPT2_DEFAULT)
 
     def test_each_key(self):
         for key in SETTINGS:
@@ -1405,6 +1408,14 @@ class SettingsTest(unittest.TestCase):
                     if key == "Opl3Device" and value == "2":
                         want |= OPT_OPL3_DRV
                     self.assertEqual(e.fix_state()["opts"], want | OPT_READ)
+                    self.assertEqual(e.fix_state()["opts2"], OPT2_DEFAULT)
+        for value, on in (("0", False), ("1", True), ("2", True),
+                          ("no", False)):
+            with self.subTest(key="Opl3Release", value=value):
+                e = self.started(ini={"Opl3Release": value}, open_it=False)
+                self.assertEqual(e.fix_state()["opts"], OPT_DEFAULT | OPT_READ)
+                self.assertEqual(e.fix_state()["opts2"],
+                                 OPT2_RELEASE if on else 0)
 
     def test_read_once(self):
         e = self.started(ini={"Vibrato": "0"})
@@ -1413,7 +1424,7 @@ class SettingsTest(unittest.TestCase):
         e.ini = {}
         self.assertEqual(e.driverproc(DRV_ENABLE) & 0xFFFF, 1)
         e.open()
-        self.assertEqual(len(e.int_reads), len(SETTINGS) + 1)
+        self.assertEqual(len(e.int_reads), len(SETTINGS) + 2)
         self.assertEqual(e.fix_state()["opts"],
                          OPT_DEFAULT & ~OPT["Vibrato"] | OPT_READ)
 
@@ -1627,7 +1638,8 @@ class SettingsTest(unittest.TestCase):
             return (out, [(off, v) for _d, off, v in e.chip.events],
                     e.callbacks, e.keyed_voices())
         stock = song(self.started("stock"))
-        fixed = song(self.started(ini={k: "0" for k in SETTINGS}))
+        fixed = song(self.started(ini={k: "0" for k in
+                                       SETTINGS + ["Opl3Release"]}))
         self.assertEqual(fixed[0], stock[0])
         self.assertEqual(fixed[1], stock[1])
         self.assertEqual(fixed[2], stock[2])
@@ -1640,7 +1652,8 @@ class SettingsTest(unittest.TestCase):
 
 # the OPL3 device (esfmopl.asm): device fields, esfmdev.inc
 DEV_OPL_CLIENT, DEV_OPL_READY = 0x438, 0x43A
-OPL_HAS, OPL_ENGINE = 1, 2      # DEV_OPL_READY: the chip, General MIDI's setup
+# DEV_OPL_READY: the chip, General MIDI's setup, the close's notes releasing
+OPL_HAS, OPL_ENGINE, OPL_TAIL = 1, 2, 4
 # an AdLib program's note on channel 0, OPL2 style: C0h without the OPL3's
 # output bits
 ADLIB_NOTE = ((0x20, 0x01), (0x23, 0x01), (0x40, 0x10), (0x43, 0x00),
@@ -1840,11 +1853,88 @@ class Opl3Test(unittest.TestCase):
         self.assertEqual(e.dev8(DEV_OPL_READY), OPL_HAS | OPL_ENGINE)
         self.assertEqual(e.chip.opl[0x105], 1)
         self.assertEqual(e.close(), 0)
+        # the note releases: OPL3 mode until the next open
+        self.assertEqual(e.chip.opl_keyed(), [])
+        self.assertFalse(e.chip.native)
+        self.assertEqual((e.dev8(DEV_OPL_READY), e.dev16(DEV_OPL_CLIENT)),
+                         (OPL_TAIL, 0))
+        self.assertEqual([c[0] for c in e.callbacks], [MOM_OPEN, MOM_CLOSE])
+        self.assertEqual(e.chip.opl_splits, [])
+        # which has ESS's chip_reset, on either device
+        for device in (0, 1):
+            with self.subTest(device=device):
+                e = self.emu([0x7F3C90])
+                self.assertEqual(e.close(), 0)
+                self.assertEqual(e.try_open(device), 0)
+                self.assertEqual(e.dev8(DEV_OPL_READY),
+                                 OPL_HAS if device else 0)
+                self.assertEqual(e.chip.native, device == 0)
+        # Opl3Release=0: the close cuts the note and gives native mode back
+        e = self.emu([0x7F3C90], ini={"Opl3Release": "0"})
+        self.assertEqual(e.close(), 0)
         self.assertTrue(e.chip.native)                  # ESS's chip_reset
         self.assertEqual((e.dev8(DEV_OPL_READY), e.dev16(DEV_OPL_CLIENT)),
                          (0, 0))
-        self.assertEqual([c[0] for c in e.callbacks], [MOM_OPEN, MOM_CLOSE])
-        self.assertEqual(e.chip.opl_splits, [])
+
+    def test_close_lets_the_notes_release(self):
+        """the close keys every voice off with its release, also a note
+        the sustain pedal holds, and leaves the levels, the envelopes and
+        the pitch as they were: the last notes fade as with the device
+        open"""
+        p = next(p for p in self.single
+                 if self.bank[p]["voices"][0]["car"][2] & 0x0F)
+        e = self.emu([p << 8 | 0xC0, 0x7F3C90, SUSTAIN_ON, 0x7F4090,
+                      0x004080])
+        keyed = self.keyed(e)
+        self.assertEqual(len(keyed), 2)
+        before = {v: (self.regs(e, v), opl_hz(e.chip, v)) for v in keyed}
+        self.assertEqual(e.close(), 0)
+        self.assertEqual(e.chip.opl_keyed(), [])
+        self.assertEqual({v: (self.regs(e, v), opl_hz(e.chip, v))
+                          for v in keyed}, before)
+        self.assertEqual([t[0] for t in self.table(e)], [0] * 18)
+        # ESS's writes go nowhere until the next open
+        writes = e.chip.writes
+        e.call((esfmemu.SEG_PARA[1], 0x10), [e.dev, 0x240, 1])
+        self.assertEqual(e.chip.writes, writes)
+
+    def test_close_silences_endless_voices(self):
+        """a voice whose sound would have no end once keyed off, an
+        operator heard with release rate 0, is silenced at the close, as
+        is a note the program wrote itself"""
+        with open(GENMIDI, "rb") as f:
+            d = bytearray(f.read())
+        rest = [p for p in self.single if self.bank[p]["voices"][0]["car"][2]
+                & 0x0F and self.bank[p]["voices"][0]["mod"][2] & 0x0F]
+        add = next(p for p in rest if self.bank[p]["voices"][0]["fb"] & 1 and
+                   self.bank[p]["voices"][0]["mod"][5] < 0x3F)
+        car, quiet, fine = rest[0], rest[1], rest[2]
+        d[8 + 36 * car + 4 + 7 + 2] &= 0xF0     # the carrier's 80h: RR 0
+        d[8 + 36 * add + 4 + 2] &= 0xF0         # the modulator's
+        d[8 + 36 * quiet + 4 + 2] &= 0xF0       # and one not heard
+        d[8 + 36 * quiet + 4 + 6] &= 0xFE       # (FM: no additive)
+        e = self.bank_emu({self.LUMP: bytes(d)})
+        self.assertEqual(e.try_open(1), 0)
+        voice = {}
+        for ch, p in enumerate((car, add, quiet, fine)):
+            self.assertEqual(e.data(p << 8 | 0xC0 | ch), 0)
+            self.assertEqual(e.data(0x7F3C90 | ch), 0)
+            voice[p] = self.keyed(e, ch, 60)[0]
+        prog = 17                       # a note the program wrote itself
+        self.program(e, ((0x1A8, 0x98), (0x1C8, 0x30), (0x1B8, 0x31)))
+        self.assertIn(prog, e.chip.opl_keyed())
+        before = {p: self.regs(e, v) for p, v in voice.items()}
+        self.assertEqual(e.close(), 0)
+        self.assertEqual(e.chip.opl_keyed(), [])
+        for p, v in voice.items():
+            mod, car_, _c0 = self.regs(e, v)
+            with self.subTest(program=p):
+                if p in (car, add):
+                    self.assertEqual((mod[4], car_[4]), (0x3F, 0x3F))
+                else:
+                    self.assertEqual(self.regs(e, v), before[p])
+        mod, car_, _c0 = self.regs(e, prog)
+        self.assertEqual((mod[4], car_[4]), (0x3F, 0x3F))
 
     def test_one_device_at_a_time(self):
         e = self.emu()
@@ -2194,7 +2284,17 @@ class Opl3Test(unittest.TestCase):
         self.assertFalse(e.chip.native)
         self.assertTrue(self.keyed(e, 0, 60))
         e.close()
+        self.assertEqual(e.dev8(DEV_OPL_READY), OPL_TAIL)
+        # a suspend and resume while the notes release: ESS's code leaves
+        # a closed device alone, and the next open has its chip_reset
+        writes = e.chip.writes
+        e.driverproc(DRV_POWER, PWR_SUSPENDREQUEST)
+        self.assertEqual(e.driverproc(DRV_POWER, PWR_SUSPENDRESUME), 1)
+        self.assertEqual((e.chip.writes, e.dev8(DEV_OPL_READY)),
+                         (writes, OPL_TAIL))
+        self.assertEqual(e.try_open(0), 0)
         self.assertTrue(e.chip.native)
+        self.assertEqual(e.dev8(DEV_OPL_READY), 0)
 
     # -- a program that writes the chip itself -------------------------------
 
@@ -2219,8 +2319,15 @@ class Opl3Test(unittest.TestCase):
         self.assertEqual(e.close(), 0)
         self.assertEqual(e.chip.opl_keyed(), [])
         self.assertEqual(e.chip.opl[0x43], 0x3F)
-        self.assertTrue(e.chip.native)                  # ESS's chip again
         self.assertEqual(e.chip.opl_splits, [])
+        self.assertEqual(e.try_open(0), 0)
+        self.assertTrue(e.chip.native)                  # ESS's chip again
+        # with Opl3Release=0 at once
+        e = self.emu(ini={"Opl3Release": "0"})
+        self.program(e, ADLIB_NOTE)
+        self.assertEqual(e.close(), 0)
+        self.assertEqual((e.chip.opl_keyed(), e.chip.opl[0x43]), ([], 0x3F))
+        self.assertTrue(e.chip.native)
 
     def test_direct_rhythm_and_suspend(self):
         """a power suspend keys off the program's notes in both banks and
@@ -2260,10 +2367,20 @@ class Opl3Test(unittest.TestCase):
         e.call((esfmemu.SEG_PARA[1], 0x10), [e.dev, 0x240, 1])
         self.assertEqual(e.chip.writes, writes)
         e.close()
+        # while the notes release, and with Opl3Release=0 not at all
+        writes = e.chip.writes
+        e.call((esfmemu.SEG_PARA[1], 0x10), [e.dev, 0x240, 1])
+        self.assertEqual(e.chip.writes, writes)
+        self.assertEqual(e.try_open(0), 0)
         writes = e.chip.writes
         e.call((esfmemu.SEG_PARA[1], 0x10), [e.dev, 0x240, 1])
         self.assertEqual(e.chip.writes, writes + 3)
         self.assertEqual(e.chip.regs[0x240], 1)
+        e = self.emu([0x7F3C90], ini={"Opl3Release": "0"})
+        e.close()
+        writes = e.chip.writes
+        e.call((esfmemu.SEG_PARA[1], 0x10), [e.dev, 0x240, 1])
+        self.assertEqual(e.chip.writes, writes + 3)
 
     def test_headroom(self):
         """Opl3Headroom=, in dB: every carrier that much lower, in the
@@ -2558,7 +2675,7 @@ class Opl3DriverTest(unittest.TestCase):
         self.assertTrue(e.chip.opl_keyed())
         self.assertEqual(e.try_open(0), 4)              # ALLOCATED
         self.assertEqual(e.opl3_close(), 0)
-        self.assertTrue(e.chip.native)
+        self.assertEqual(e.dev8(DEV_OPL_READY), OPL_TAIL)   # releasing
         self.assertEqual(e.chip.opl_keyed(), [])
         self.assertEqual([c[0] for c in e.callbacks], [MOM_OPEN, MOM_CLOSE])
         # ESFM.DRV was looked up once, at the caps

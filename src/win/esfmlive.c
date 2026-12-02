@@ -200,6 +200,7 @@ static u16 fix_version(const struct live *lv) {
 #define FIX_OPATH 318
 #define FIX_V7 582 // version 7: fix_opl3_att and fix_mpc_drops
 #define FIX_V8 586 // version 8: each device's session, 32 bytes a device
+#define FIX_V9 650 // version 9: fix_opts2
 static u16 fix_opts(const struct live *lv) {
   const u8 __far *fix = find_fix(lv);
 
@@ -523,6 +524,11 @@ int esfm_diag_read(struct esfm_diag *d, int read_chip) {
     }
     _enable();
   }
+  // version 9: the changes that fix_opts has no room for
+  d->opts2 = ESFM_OPT2_RELEASE;
+  if (fix && d->version >= 9 &&
+      (u32)(FP_OFF(fix) - FP_OFF(lv.dg)) + FIX_V9 + 2 <= dgsize)
+    d->opts2 = *(u16 __far *)(fix + FIX_V9);
   // version 5: the OPL3 device (src/esfm/esfmopl.asm), whose program may
   // write the chip itself while it's open, also after a power resume
   d->opl3 = fix && d->version >= 5 && ((opl & 1) || opl_client);
@@ -643,6 +649,10 @@ static void settings_text(const struct esfm_diag *d, const char *nl, char *buf,
       add(line, sizeof(line), off++ ? ", " : ", off: ");
       add(line, sizeof(line), esfm_keys[i].key);
     }
+  if (d->version >= 9 && !(d->opts2 & ESFM_OPT2_RELEASE)) {
+    add(line, sizeof(line), off++ ? ", " : ", off: ");
+    add(line, sizeof(line), "Opl3Release");
+  }
   if ((d->opts & ESFM_OPT_OPL3) && (d->opts & ESFM_OPT_OPL3_DRV))
     add(line, sizeof(line), ", the OPL3 device through ESFMOPL3.DRV");
   // Opl3Headroom, in the chip's 0.75 dB steps

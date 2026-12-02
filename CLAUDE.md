@@ -67,8 +67,11 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   `ES1869_FIX=1`: `a2mode.asm` (the Audio 2 mode), `a1wave.asm` and
   `a1play.asm` (the Audio 1 player's wave messages, and its interrupt code
   in fixed memory), `fmwave.asm` and `fmdac.asm` (the FM recording device:
-  its wave-in messages, and mixer 7Fh while it records), `settings.asm`
-  (SYSTEM.INI, and the Audio 2 mode after every mixer reset), `fixdata.asm`
+  its wave-in messages, and mixer 7Fh while it records, and where ESS's code
+  gives the music DAC to I2S, which `FMKeepsDAC` keeps on FM unless I2S data
+  came in), `fmkeep.asm` (dev+117h at the FM driver's close, and the Synth
+  volume), `settings.asm` (SYSTEM.INI, the Audio 2 mode after every mixer
+  reset, and dev+117h at the enable and the MPU-401 release), `fixdata.asm`
   (their data) and `fix.inc` (constants and ESS's device fields).
 * `driver/` holds ESS's original drivers, the reference for the
   byte-identical rebuilds, with ESS's ES1869F driver sets for Windows 3.1,
@@ -368,10 +371,14 @@ tools/wineshot.sh run ess3d.exe /sim tray
     `OPL_HAS` is set in `DEV_OPL_READY`: it opens into an OPL3's reset state
     (`opl_claim`), its program may write the chip itself, and its General
     MIDI sets the chip up only at the first MIDI message (`OPL_ENGINE`).
-    `fm_write` drops ESS's writes meanwhile (`fix_fm_guard`), `chip_reset`
-    clears both flags first, and the close and a suspend key off every
-    channel and the rhythm, the program's notes too. `Opl3Test` in
-    `tests/test_esfmdrv.py` tests it on the emulator's OPL3 mode.
+    `fm_write` drops ESS's writes meanwhile, and after the close while its
+    notes fade (`OPL_TAIL`, `fix_fm_guard`), and `chip_reset` clears the
+    flags first. The close keys every voice off with its release and leaves
+    the chip in OPL3 mode until the next `chip_reset` (`opl_tails`,
+    `Opl3Release`), silencing only a voice whose release would never end and
+    the program's own notes, and a suspend keys off every channel and the
+    rhythm, the program's notes too. `Opl3Test` in `tests/test_esfmdrv.py`
+    tests it on the emulator's OPL3 mode.
   * Windows 95 and 98 list a card's MIDI drivers, not their devices, so the
     OPL3 device reaches the MIDI list of the Multimedia control panel
     through `ESFMOPL3.DRV` (`esfmopl3.asm`), which essinst adds to the
@@ -411,7 +418,7 @@ tools/wineshot.sh run ess3d.exe /sim tray
     summed so that no byte overflows (`opl_level`).
 * **The status block** (`esfmfixd.asm`, found by `ESFMFIX`) is read by
   essctl at fixed offsets (`src/win/esfmlive.c`). A change to its layout
-  bumps `fix_version`, and the next version is 9.
+  bumps `fix_version`, and the next version is 10.
 * **ES1869.DRV's status** (`es_status` in `src/es1869/fixdata.asm`, found by
   `ESDRVFIX`, the player's block and the FM recording device's) is read by
   essctl (`src/wavestat.c` and `src/win/wavelive.c`). A change to its layout

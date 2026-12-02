@@ -383,11 +383,12 @@ class WineTest(unittest.TestCase):
         try:
             with open(ini, "ab") as f:
                 f.write(b"\r\n[ESFM.DRV]\r\nVibrato=0\r\nSysEx=0\r\n"
-                        b"TrueSides=0\r\nBetterSquareWave=0\r\n")
+                        b"TrueSides=0\r\nBetterSquareWave=0\r\n"
+                        b"Opl3Release=0\r\n")
             text = self.driver_dump(self.fixed_driver())
             self.assertIn("Settings: from SYSTEM.INI, off: Vibrato, SysEx, "
-                          "TrueSides, the OPL3 device 6 dB down, ESS's bank",
-                          text)
+                          "TrueSides, Opl3Release, the OPL3 device 6 dB "
+                          "down, ESS's bank", text)
             ess = read(os.path.join(ROOT, "esfm_patch_banks", "bnk_com.bin"))
             self.assertEqual(read(self.path("BEFORE.BIN"))[:len(ess)], ess)
         finally:
@@ -412,6 +413,18 @@ class WineTest(unittest.TestCase):
         self.assertNotIn("Audio 1:\tfree", text)
         self.assertIn("a wave driver: loaded only",
                       read(self.path("DRVHOLD.LOG")).decode("latin-1"))
+        # with the ES1869's settings in the registry, who has the music DAC:
+        # FM with the rebuilt driver (FMKeepsDAC), I2S with ESS's
+        key = r"HKLM\System\CurrentControlSet\Services\Class\Media\0003"
+        self.reg("add", key, "/v", "Driver", "/d", "es1869.vxd", "/f")
+        self.reg("add", key + r"\Config", "/v", "Disable Warning", "/t",
+                 "REG_BINARY", "/d", "ff", "/f")
+        text = self.driver_dump(os.path.join(ROOT, "build", "ES1869.DRV"))
+        self.assertIn("Music DAC:\tFM keeps it unless I2S data comes in "
+                      "(FMKeepsDAC)\r", text)
+        text = self.driver_dump(os.path.join(ROOT, "driver", "ES1869.DRV"))
+        self.assertIn("Music DAC:\tI2S has it while no MIDI program is open "
+                      "(ESS's default)\r", text)
 
     def ess3d(self, *args, log="E3.LOG"):
         """Run ess3d.exe, returns the lines it added to its log."""

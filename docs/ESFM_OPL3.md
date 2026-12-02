@@ -58,22 +58,49 @@ sets the OPL3 up for General MIDI:
 * 04h to 60h: both timers masked;
 * every key off, and every operator at its lowest level.
 
-When the device closes, every key is off, the rhythm's too, and every
-operator silent, also those that its program played itself. Then ESS's chip
-reset brings native mode back for device 0.
+When the device closes, its notes fade out as they would with the device
+open ([The close](#the-close)), and the next open of either device has ESS's
+chip reset, which brings native mode back for device 0.
 
-While the OPL3 device is open, ESS's code writes nothing to the chip:
-`fm_write` drops ESS's register writes for that ES1869, so that a native
-write can't land in the OPL3's registers. A power suspend keys off every
-voice, the program's notes and the rhythm too, and lets the pedals up. After
-the resume, ESS's chip reset leaves the chip in native mode, and the
-device's next message sets the OPL3 up again. A program that writes the chip
-itself sets its instruments again then, as after any loss of power.
+While the OPL3 device is open, and while its notes fade after the close,
+ESS's code writes nothing to the chip: `fm_write` drops ESS's register
+writes for that ES1869, so that a native write can't land in the OPL3's
+registers. A power suspend keys off every voice, the program's notes and the
+rhythm too, and lets the pedals up. After the resume, ESS's chip reset
+leaves the chip in native mode, and the device's next message sets the OPL3
+up again. A program that writes the chip itself sets its instruments again
+then, as after any loss of power.
 
 essctl's *ESFM* page reads the driver's voices from the chip's native
 registers. While the OPL3 device is open, it says so instead and reads
 nothing from the chip, since the chip's native voices are idle then and a
 read in native mode would change what the device's program wrote.
+
+## The close
+
+A MIDI player closes the device when its song ends, often while the last
+notes still ring. So the close keys every voice off with its release, also
+the notes that the sustain pedal holds, lets every pedal up and turns the
+rhythm off, and leaves the levels, the envelopes and the pitches as they
+are: each note fades as its instrument's release rate says, as it would with
+the device open. The chip stays in OPL3 mode with the notes fading until the
+next open of either device, whose chip reset cuts what is left; a power
+suspend and resume leave a closed device alone. ES1869.DRV keeps the music
+DAC on FM at the close (`FMKeepsDAC`), so the fade is heard
+([DRIVER_CONFIG.md](DRIVER_CONFIG.md#62-es1869drv)).
+
+Two kinds of voice are silenced at once instead:
+* a voice of the bank whose sound would never end once keyed off: its
+  carrier, or in additive mode its modulator when that is heard, has release
+  rate 0. Freedoom's bank has none that is heard, but a bank file
+  (`Opl3Bank=`) may;
+* a note that the device's program wrote to the chip itself, on a voice that
+  the device never gave an instrument, since its key off from the device's
+  table would also change its pitch.
+
+With `Opl3Release=0` the close silences every note at once and ESS's chip
+reset brings native mode back right away, as before the key
+([DRIVER_CONFIG.md](DRIVER_CONFIG.md#63-esfmdrv)).
 
 ## A program that writes the chip itself
 
@@ -302,9 +329,13 @@ MIDI devices have its name.
   the notes' registers against the bank, levels, pan with and without
   `TrueSides`, the pedal, bend and its range, drums, 18 voices, running
   status, long messages, resets, messages from an interrupt, a suspend and
-  resume, and ESS's writes dropped while the device is open. A program that
-  writes the chip itself keeps every register as it wrote it, and the close
-  and a suspend key off its notes and its rhythm. A bank file named by
+  resume, and ESS's writes dropped while the device is open and while the
+  notes fade after the close, which keeps the levels, envelopes and pitches
+  and silences the voices whose sound would never end
+  (`test_close_lets_the_notes_release`,
+  `test_close_silences_endless_voices`), with `Opl3Release=0` too. A program
+  that writes the chip itself keeps every register as it wrote it, and the
+  close and a suspend key off its notes and its rhythm. A bank file named by
   `Opl3Bank=` plays from the next open, read again only when its date
   changes, and a missing or broken one leaves the bank that plays.
 * `Opl3DriverTest` in [tests/test_esfmdrv.py](../tests/test_esfmdrv.py) runs

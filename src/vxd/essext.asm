@@ -1074,8 +1074,9 @@ ESSREG_API_0302:
 .stock: jmp     API_0302_MPU_Acquire
 
 ; 0103 from Windows: ESFM.DRV closes, and only then tells ES1869.DRV,
-; which gives I2S the music DAC (7Fh bit 0) and IIS the FM volume (36h).
-; A DOS program may take the FM chip in between.
+; which gives I2S the music DAC (7Fh bit 0) and IIS the FM volume (36h),
+; unless its FMKeepsDAC keeps both FM's.  A DOS program may take the FM
+; chip in between.
 ESSREG_API_0103:
         VxDCall Test_Sys_VM_Handle
         jne     .stock

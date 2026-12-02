@@ -14,10 +14,12 @@ OPT_A1_SHARED   equ 0x0002      ; SharedWaveOut: device 0 falls back to it
 OPT_A1_FILTER   equ 0x0004      ; Audio1Filter: its filter in use
 OPT_DUAL        equ 0x0008      ; DualPlayback: 4 channels on both DACs
 OPT_FM_RECORD   equ 0x0010      ; FMRecordDevice: the FM recorded digitally
+OPT_FM_DAC      equ 0x0020      ; FMKeepsDAC: the music DAC FM's until I2S data
 OPT_A2_4X       equ 0x0100      ; Audio2Oversampling: ESS's 4x
 OPT_A2_FILTER   equ 0x0200      ; Audio2Filter: the filter in use
 OPT_READ        equ 0x8000      ; SYSTEM.INI was read
-OPT_DEFAULT     equ OPT_A1_DEVICE | OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD
+OPT_DEFAULT     equ OPT_A1_DEVICE | OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD \
+                    | OPT_FM_DAC
 
 ; mixer 71h, the Audio 2 mode
 A2_4X           equ 0x10        ; 4x oversampling (the filter bypassed too)
@@ -120,7 +122,11 @@ FM_SAVED        equ FM_BASE + 0x01      ; FMS_*: what it changed, as it was
 FM_FORMAT       equ FM_BASE + 0x02      ; the format ESS's open gets
 FM_DESC         equ FM_BASE + 0x12      ; the WAVEOPENDESC ESS's open gets
 FM_SIZEOF       equ 0x26
-DEV_FIX_SIZE    equ DEV_SIZE + A1_SIZEOF + FM_SIZEOF
+
+; the music DAC (fmdac.asm), after the FM recording device's block
+DAC_STATE       equ FM_BASE + FM_SIZEOF ; DACF_*
+DAC_SIZEOF      equ 0x02
+DEV_FIX_SIZE    equ DEV_SIZE + A1_SIZEOF + FM_SIZEOF + DAC_SIZEOF
 
 ; FM_STATE
 FMF_OPEN        equ 0x01        ; device 1 has ESS's wave-in
@@ -130,6 +136,10 @@ FMF_ROUTED      equ 0x02        ; 7Fh sends the FM to Audio 1's DMA
 FMS_DCDRIFT     equ 0x01        ; DEV_FLAGS bit 0, ESS's DC drift removal
 FMS_I2S         equ 0x02        ; 7Fh bit 0, as ESS's code last left it
 FMS_DREC        equ 0x04        ; 7Fh bit 4 was set
+
+; DAC_STATE
+DACF_KEPT       equ 0x01        ; FM kept the music DAC where ESS's code
+                                ; gives it to I2S (FMKeepsDAC)
 
 FM_RATE         equ 49613       ; the music DAC's rate, 49,612.5 Hz measured
 FM_RATE_DS      equ 49716       ; the data sheet's, which the device takes too
@@ -246,5 +256,7 @@ MX_A2_CONTROL2  equ 0x7A        ; bit 0 16-bit, 1 stereo, 2 signed, 6 IRQ
 MX_A2_VOLUME    equ 0x7C
 MX_DREC         equ 0x7F        ; bit 4 the music DAC's samples to Audio
                                 ; 1's DMA, bit 0 the music DAC to I2S
+I2S_DAC         equ 0x01        ; 7Fh: I2S has the music DAC
+I2S_DATA        equ 0x08        ; 7Fh: IISDATA was high since the last clear
 
 %endif

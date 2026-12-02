@@ -8352,8 +8352,15 @@ R3_4B71: dw R3_4B97                                     ; seg5
         callf mixer_read, R3_4BD8, R3_4BE0              ; 4BD5 far seg1
         or al,0x1                                       ; 4BDA
         push ax                                         ; 4BDC
+%if ES1869_FIX
+        callf es_fm_dac, R3_4BE0, R3_485E       ; essreg: FM keeps the DAC
+        push cs                         ; essreg: 1 where FM kept it
+        call es_dac_enable
+        nop
+%else
         callf mixer_write, R3_4BE0, R3_485E             ; 4BDD far seg1
         mov byte [si+0x117],0x0                         ; 4BE2
+%endif
         push si                                         ; 4BE7
         push word [si]                                  ; 4BE8
         mov ax,0x1                                      ; 4BEA
@@ -8882,11 +8889,17 @@ R3_4F9F: dw R3_4FD3                                     ; seg1
         or al,0x1                                       ; 4FD5
         push ax                                         ; 4FD7
 %if ES1869_FIX
-        callf es_fm_dac, R3_4FDB, R3_4887       ; essreg: FM kept while recorded
+        callf es_fm_dac, R3_4FDB, R3_4887       ; essreg: FM keeps the DAC
 %else
         callf mixer_write, R3_4FDB, R3_4887             ; 4FD8 far seg1
 %endif
+%if ES1869_FIX
+        push cs                         ; essreg: 1 where FM kept the DAC
+        call es_dac_si
+        nop
+%else
         mov byte [si+0x117],0x0                         ; 4FDD
+%endif
         jmp short L3_4F89                               ; 4FE2
 
 L3_4FE4:

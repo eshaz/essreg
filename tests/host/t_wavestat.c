@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
   CHECK(ws.rebuilt);
   CHECK_EQ(ws.version, 2);
   CHECK_EQ(ws.opts, WAVE_OPT_A1_DEVICE | WAVE_OPT_A1_SHARED | WAVE_OPT_DUAL |
-                        WAVE_OPT_FM_RECORD);
+                        WAVE_OPT_FM_RECORD | WAVE_OPT_FM_DAC);
   CHECK(!ws.device);
   text[0] = 0;
   wavestat_text(&ws, text);
@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
   text[0] = 0;
   wavestat_text(&ws, text);
   CHECK(strstr(text, "settings from SYSTEM.INI, off: Audio1Device, "
-                     "DualPlayback, FMRecordDevice\r\n") != 0);
+                     "DualPlayback, FMRecordDevice, FMKeepsDAC\r\n") != 0);
   CHECK(strstr(text, "filter bypassed; Audio 2: 4x oversampling, filter "
                      "bypassed (4x)") != 0);
   CHECK(strstr(text, "Audio 1:\tplays the Audio 1 device\r\n") != 0);

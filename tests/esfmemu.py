@@ -1157,6 +1157,8 @@ class ESFMEmu:
                      "refused", "first", "opens", "closes", "flags")
             st["dev"] = [dict(zip(names, struct.unpack_from(
                 "<5I6H", dgroup, at + 586 + 32 * d))) for d in range(2)]
+        if st["version"] >= 9:                  # fix_opts2
+            st["opts2"] = struct.unpack_from("<H", dgroup, at + 650)[0]
         return st
 
     def pedals(self):

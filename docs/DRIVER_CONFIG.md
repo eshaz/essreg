@@ -501,7 +501,9 @@ mixer-state restore write these registers:
   and Audio_Base+7 bits 1:0.
 * **7Fh bit 0** (3:4BDD at enable, 3:4CDA-3:4CF7 at resume). The driver sets
   it unless ESSWaveTableChip is set. At resume, it clears the bit instead if
-  FM or an ES689 had the music DAC (dev+117h).
+  FM or an ES689 had the music DAC (dev+117h). The rebuilt driver's
+  `FMKeepsDAC` (section 6.2) leaves it clear at the enable, the FM driver's
+  close and the MPU-401 release unless I2S data came in.
 
 Through the mixer API, MXDM_SETCONTROLDETAILS (5:17CA) and the per-control
 handlers at 5:2BA1 write the registers below. Every change acquires the DSP
@@ -687,6 +689,7 @@ Opl3Driver=0
 Audio1Device=0
 SharedWaveOut=0
 FMRecordDevice=0
+FMKeepsDAC=0
 Audio2Oversampling=1
 Audio2Filter=1
 Audio1Filter=1
@@ -825,6 +828,17 @@ key does at 1, and the sentence that begins "With 0" says what happens at 0:
   "ESS AudioDrive FM Digital", which records the FM synthesizer's samples at
   49,613 Hz (or 49,716 or 49,820 Hz), 16-bit stereo, through mixer 7Fh bit
   4. With 0, there is one recording device, as with ESS's driver.
+* **FMKeepsDAC** (default 1). The music DAC stays FM's where ESS's driver
+  gives it to the I2S input (7Fh bit 0): when the device is enabled, when a
+  program closes the MIDI synthesizer and when the MPU-401 lets an ES689 go.
+  I2S gets it there only if I2S data came in since the last of these (7Fh
+  bit 3, which the driver clears each time, and which IISDATA's pull-down
+  holds at 0 when nothing drives I2S). The Synth volume stays in 36h
+  (dev+117h stays 1), so the notes that a MIDI program leaves releasing at
+  its close fade out as they would with the device open, and FM from a DOS
+  box or another program plays at the Synth volume. With 0, the driver gives
+  I2S the DAC and the IIS line 36h there, as ESS's driver does, which cuts
+  those notes off.
 * **Audio2Oversampling** (default 0). The Audio 2 DAC uses ESS's 4x
   oversampling (mixer 71h bit 4), which also bypasses the filter. With 0,
   the DAC plays the samples as they are.
@@ -836,7 +850,11 @@ With `Audio1Device=0` and `SharedWaveOut=0`, the driver answers every wave
 output message as ESS's driver does, and `SettingsTest` in
 `tests/test_a1play.py` compares the two. `Audio1Filter` and `DualPlayback`
 then have no effect. With `FMRecordDevice=0`, it answers every wave input
-message as ESS's driver does.
+message as ESS's driver does. With every key at 0, the enable, the FM
+driver's open and close and the MPU-401's take and release write the mixer
+as ESS's driver does, which `MusicDacTest` in `tests/test_fmwave.py` checks.
+`ESSWaveTableChip` (section 2.2) still keeps the DAC FM's even when I2S data
+comes in, since ESS's code then skips these places.
 
 With `Audio2Oversampling=1`, `Audio2Filter=1` and `Audio1Filter=1`, 71h gets
 ESS's value: bits 4 and 1 set, and bits 3 and 2 as they were. ES1869.DRV
@@ -852,7 +870,8 @@ explains why the defaults sound better.
 essctl's *Device information* page shows the settings the driver read and
 what each channel does, for example "Wave driver: the rebuilt ES1869.DRV,
 settings from SYSTEM.INI, off: ...", "Audio 1: records the FM digitally" and
-"Audio 2: plays the first device".
+"Audio 2: plays the first device", and "Music DAC: FM keeps it unless I2S
+data comes in (FMKeepsDAC)".
 
 ### 6.3 [ESFM.DRV]
 
@@ -931,6 +950,17 @@ about as loud as on the ESFM device
 ([ESFM_OPL3.md](ESFM_OPL3.md#the-level)). With 0, a note at full velocity,
 volume and expression plays at the chip's full level, as it did before the
 key.
+
+`Opl3Release=` (default 1) lets the OPL3 device's notes fade out at its
+close: every voice is keyed off with its release and every pedal let up, and
+the chip stays in OPL3 mode until the next open of either device, so the
+last notes sound as they would with the device open. A voice of the bank
+whose sound would never end (an operator that is heard with release rate 0)
+and a note that the program wrote to the chip itself are silenced at once
+([ESFM_OPL3.md](ESFM_OPL3.md#the-close)). With 0, the close silences every
+note at once and gives the chip back to native mode, as before the key. The
+ESFM device keys its notes off at the close (`SilenceOnClose`) and lets them
+fade either way.
 
 `Opl3Bank=` names the OPL3 device's bank, a GENMIDI lump such as Doom's
 (`#OPL_II#` and 175 instruments), which the device reads at its open as the

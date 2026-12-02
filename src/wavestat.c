@@ -77,6 +77,7 @@ static const struct {
     {WAVE_OPT_A1_SHARED, "SharedWaveOut"},
     {WAVE_OPT_DUAL, "DualPlayback"},
     {WAVE_OPT_FM_RECORD, "FMRecordDevice"},
+    {WAVE_OPT_FM_DAC, "FMKeepsDAC"},
 };
 
 void wavestat_text(const struct wavestat *ws, char *out) {

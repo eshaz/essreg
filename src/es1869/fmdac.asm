@@ -1,31 +1,52 @@
-; The music DAC and mixer 7Fh while ES1869.DRV's FM recording device
-; records, assembled when ES1869_FIX=1 and appended to segment 1.
+; The music DAC and mixer 7Fh: who has the DAC when no program has FM
+; open, and the DAC while ES1869.DRV's FM recording device records,
+; assembled when ES1869_FIX=1 and appended to segment 1.
 ;
 ; Notes:
 ;
-; Mixer 7Fh bit 4 sends the music DAC's samples to Audio 1's DMA in
-; place of the ADC's, and bit 0 clear keeps the music DAC FM's rather
-; than I2S's (DS p.65).  fm_route sets both while device 1 of fmwave.asm
-; records, and puts back what they held when it stops.
-;
-; ESS's code gives the music DAC back to I2S when the FM driver closes
-; (5:206D) and when the MPU-401 notification lets it go (3:4FD8).  Those
-; two writes come to es_fm_dac, which leaves the FM on the DAC while the
-; recording runs and keeps their bit 0 for when it stops.  Everything else
-; ESS's code does there still happens.
+; 1. Mixer 7Fh bit 4 sends the music DAC's samples to Audio 1's DMA in
+;    place of the ADC's, and bit 0 clear keeps the music DAC FM's rather
+;    than I2S's (DS p.65).  fm_route sets both while device 1 of fmwave.asm
+;    records, and puts back what they held when it stops.
+; 2. ESS's code gives the music DAC to I2S when the device is enabled
+;    (3:4BDD), when the FM driver closes (5:206D) and when the MPU-401
+;    notification lets it go (3:4FD8), and sets dev+117h to 0 there, so
+;    that the mixer puts the IIS line's volume in 36h.  The notes that a
+;    MIDI program leaves releasing at its close are cut off then.  Those
+;    three writes come to es_fm_dac.  With FMKeepsDAC=1, the default, FM
+;    keeps the DAC unless I2S data came in since the last of these looks
+;    (7Fh bit 3, which IISDATA's pull-down holds at 0 with nothing on
+;    I2S), and es_dac_si and es_dac_bx (fmkeep.asm) leave dev+117h at 1, so
+;    that the Synth volume stays in 36h; at the enable es_dac_enable puts
+;    it there (es_synth_vol).  Each look clears bit 3 for the next.  With
+;    FMKeepsDAC=0, I2S gets the DAC as with ESS's driver.
+; 3. While the recording runs, es_fm_dac also leaves the FM on the DAC and
+;    keeps bit 0 for when it stops.  Everything else ESS's code does at
+;    these places still happens.
 ;
 ; (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
 ;
 ; Licensed under GPL Version 3.0
 
-; mixer_write(dev, reg, value) in place of ESS's at 5:206D and 3:4FD8,
-; far pascal: the value kept on FM while device 1 records, and ESS's bit 0
-; kept for when it stops
+; mixer_write(dev, reg, value) in place of ESS's at 3:4BDD, 5:206D and
+; 3:4FD8, far pascal: with FMKeepsDAC, the music DAC FM's unless I2S data
+; came in, and the latch cleared; the value kept on FM while device 1
+; records, and bit 0 kept for when it stops
 es_fm_dac:
         push    bp
         mov     bp,sp
         mov     bx,[bp+0Ah]             ; the device
-        test    byte [bx+FM_STATE],FMF_ROUTED
+        and     byte [bx+DAC_STATE],~DACF_KEPT & 0FFh
+        test    byte [es_opts],OPT_FM_DAC
+        jz      .rec
+        test    byte [bp+6],I2S_DAC
+        jz      .rec
+        test    byte [bp+6],I2S_DATA
+        jnz     .latch                  ; I2S data came in: the DAC I2S's
+        and     byte [bp+6],~I2S_DAC & 0FFh
+        or      byte [bx+DAC_STATE],DACF_KEPT
+.latch: and     byte [bp+6],~I2S_DATA & 0FFh
+.rec:   test    byte [bx+FM_STATE],FMF_ROUTED
         jz      .write
         and     byte [bx+FM_SAVED],~FMS_I2S & 0FFh
         test    byte [bp+6],1

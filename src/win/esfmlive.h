@@ -130,6 +130,7 @@ struct esfm_diag {
   // fixed driver 8 and up: the ESFM device's (0) and the OPL3 device's (1)
   // counts of their sessions
   struct esfm_session dev[2];
+  u16 opts2;    // fixed driver 9 and up: ESFM_OPT2_*, the changes on
   char why[96]; // why nothing could be read
 };
 
@@ -151,6 +152,9 @@ struct esfm_diag {
 #define ESFM_OPT_SETTINGS 0x2000 // BankSettings: the box of the patch banks
 #define ESFM_OPT_MPC 0x4000      // MpcSongs: a song's base-level copy left out
 #define ESFM_OPT_READ 0x8000     // read from SYSTEM.INI (at DRV_ENABLE)
+// and those that fix_opts has no room for, from version 9: Opl3Release,
+// device 1's notes release at its close
+#define ESFM_OPT2_RELEASE 0x0001
 
 // file_state: what the last MODM_OPEN found
 #define ESFM_FILE_NONE 0    // no bank file plays

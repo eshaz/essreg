@@ -15,8 +15,15 @@
 ;    client of device 0 does.  ESS's code opens and closes device 1 as it
 ;    does device 0, so FM comes from ES1869.VXD and the mixer hears of MIDI
 ;    the same way.  After ESS's open the chip leaves native mode and is as
-;    an OPL3 after a reset (opl_claim), and before ESS's close every note is
-;    cut and chip_reset brings native mode back.
+;    an OPL3 after a reset (opl_claim).  Before ESS's close every note is
+;    keyed off with its release and every pedal let up (opl_tails), so that
+;    the last notes fade as they would with the device open, and the chip
+;    stays in OPL3 mode until the next chip_reset, at the next open of
+;    either device.  A voice of the bank whose sound would have no end (an
+;    audible operator with release rate 0) is silenced instead, and so is
+;    a note that the program wrote to the chip itself (note 3).  With
+;    Opl3Release=0 every note is cut at the close and chip_reset brings
+;    native mode back at once (opl_stop).
 ; 3. The program that opened device 1 has the chip as a real OPL3: Windows
 ;    owns FM while the device is open, so ES1869.VXD traps none of the FM
 ;    ports for it (Audio_Base+0h-3h, 8h, 9h and 388h-38Bh), and its own
@@ -24,8 +31,9 @@
 ;    MIDI message comes; the first one sets the OPL3 up for General MIDI
 ;    (opl_ensure, OPL_ENGINE).  While device 1 has the chip (OPL_HAS),
 ;    fm_write drops ESS's native register writes for that ES1869
-;    (fix_fm_guard), so nothing of ESS's lands in the OPL3's registers.
-;    chip_reset clears DEV_OPL_READY first (a power resume, the close), and
+;    (fix_fm_guard), so nothing of ESS's lands in the OPL3's registers, and
+;    so it does after the close while the notes release (OPL_TAIL).
+;    chip_reset clears DEV_OPL_READY first (a power resume, an open), and
 ;    device 1's next message sets the OPL3 up again.
 ; 4. With Opl3Device=2, which essinst writes when it makes ESFMOPL3.DRV
 ;    one of the card's MIDI drivers, the count is ESS's alone: device 1 is
@@ -337,11 +345,15 @@ opl_caps:
         pop     ax
 .out:   ret
 
-; MODM_CLOSE of device 1: its notes cut, the chip back in native mode,
-; then ESS's close (FM back to ES1869.VXD, MOM_CLOSE).  SI = dev
+; MODM_CLOSE of device 1: its notes released (Opl3Release) or cut, then
+; ESS's close (FM back to ES1869.VXD, MOM_CLOSE).  SI = dev, GS = the bank
 opl_close:
-        call    opl_stop
-        mov     word [si+DEV_OPL_CLIENT],0
+        test    word [fix_opts2],OPT2_RELEASE
+        jz      .cut
+        call    opl_tails
+        jmp     .ess
+.cut:   call    opl_stop
+.ess:   mov     word [si+DEV_OPL_CLIENT],0
         call    opl_ess
         ret
 
@@ -714,9 +726,79 @@ opl_stop:
 .clear: mov     byte [si+DEV_OPL_READY],0
 .out:   ret
 
+; device 1's close with Opl3Release: the second bank reachable and every
+; channel of two operators, as opl_stop writes them, then every voice keyed
+; off with its release, the rhythm off and every pedal up (opl_all_off).
+; Silent at once: a voice whose sound would have no end (opl_endless), and
+; one without an instrument of the device, whose note, if any, its program
+; wrote itself, since B0h from the device's table changes its pitch.  The
+; chip stays in OPL3 mode with OPL_TAIL, so fm_write drops ESS's writes
+; until the next chip_reset.  SI = dev, GS = the bank
+opl_tails:
+        test    byte [si+DEV_OPL_READY],OPL_HAS
+        jz      .out
+        test    byte [si+DEV_FLAGS],4   ; suspended: FM isn't the driver's
+        jnz     .clear
+        push    ax
+        push    bx
+        push    cx
+        push    di
+        mov     bx,0x105
+        mov     al,1                    ; the second bank reachable
+        call    opl_out
+        xor     al,al
+        mov     bx,0x104                ; a key for each channel
+        call    opl_out
+        call    opl_all_off
+        mov     cx,OPL_VOICES
+        lea     di,[si+DEV_OPL_VOICE]
+.voice: cmp     word [di+OV_INSTR],0xFFFF
+        je      .mute
+        call    opl_endless
+        jnc     .next
+.mute:  call    opl_mute
+.next:  add     di,OV_SIZE
+        loop    .voice
+        pop     di
+        pop     cx
+        pop     bx
+        pop     ax
+        mov     byte [si+DEV_OPL_READY],OPL_TAIL
+        ret
+.clear: mov     byte [si+DEV_OPL_READY],0
+.out:   ret
+
+; CF set if the instrument of voice DI, which has one, has a sound with no
+; end once keyed off: the carrier with release rate 0, or in additive mode
+; the modulator with release rate 0 and a level above silence.  SI = dev,
+; GS = the bank; keeps all
+opl_endless:
+        push    ax
+        push    bp
+        call    opl_gv                  ; BP = the GENMIDI voice
+        test    byte [gs:bp+GV_CAR+GO_80],0x0F
+        jz      .yes
+        test    byte [gs:bp+GV_FB],1    ; additive: the modulator heard too
+        jz      .none
+        test    byte [gs:bp+GV_MOD+GO_80],0x0F
+        jnz     .none
+        mov     al,[gs:bp+GV_MOD+GO_TL]
+        and     al,0x3F
+        cmp     al,0x3F
+        jb      .yes
+.none:  pop     bp
+        pop     ax
+        clc
+        ret
+.yes:   pop     bp
+        pop     ax
+        stc
+        ret
+
 ; all_notes_off of an ES1869 whose OPL3 device has the chip (a power
-; suspend, esfmfix.asm), and the resets: every voice keyed off, also those
-; its program keyed on itself, rhythm off, and every pedal up.  SI = dev
+; suspend, esfmfix.asm), the close (opl_tails) and the resets: every voice
+; keyed off, also those its program keyed on itself, rhythm off, and every
+; pedal up.  SI = dev
 opl_all_off:
         push    ax
         push    bx
@@ -1654,15 +1736,15 @@ opl_wait:
         ret
 
 ; fm_write's start (seg1:0013), in place of its sub sp,4: ESS's write of a
-; native register goes on, unless device 1 has that ES1869's chip; then
-; fm_write returns at once.  BP = fm_write's frame, DS = DGROUP; changes BX
-; and CX
+; native register goes on, unless device 1 has that ES1869's chip, or its
+; notes release after its close; then fm_write returns at once.  BP =
+; fm_write's frame, DS = DGROUP; changes BX and CX
 fix_fm_guard:
         pop     cx
         sub     sp,4
         push    cx
         mov     bx,[bp+0xA]             ; dev
-        test    byte [bx+DEV_OPL_READY],OPL_HAS
+        test    byte [bx+DEV_OPL_READY],OPL_HAS | OPL_TAIL
         jnz     .drop
         ret
 .drop:  mov     sp,bp

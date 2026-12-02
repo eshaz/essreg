@@ -18,6 +18,7 @@ es_settings:
         dw es_key_a1filter, OPT_A1_FILTER
         dw es_key_dual, OPT_DUAL
         dw es_key_fmrec, OPT_FM_RECORD
+        dw es_key_fmdac, OPT_FM_DAC
         dw es_key_4x, OPT_A2_4X
         dw es_key_filter, OPT_A2_FILTER
         dw 0
@@ -28,6 +29,7 @@ es_key_shared:  db "SharedWaveOut", 0
 es_key_a1filter: db "Audio1Filter", 0
 es_key_dual:    db "DualPlayback", 0
 es_key_fmrec:   db "FMRecordDevice", 0
+es_key_fmdac:   db "FMKeepsDAC", 0
 es_key_4x:      db "Audio2Oversampling", 0
 es_key_filter:  db "Audio2Filter", 0
 

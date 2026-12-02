@@ -42,9 +42,10 @@ DEV = 0x4000                # a device structure in the data segment
 DEMAND = 0x80               # dev+2Bh bit 7, demand transfers
 PPINT = (1, 127)            # KERNEL.GetPrivateProfileInt
 OPT_A1_DEVICE, OPT_A1_SHARED, OPT_A1_FILTER = 0x0001, 0x0002, 0x0004
-OPT_DUAL, OPT_FM_RECORD = 0x0008, 0x0010
+OPT_DUAL, OPT_FM_RECORD, OPT_FM_DAC = 0x0008, 0x0010, 0x0020
 OPT_A2_4X, OPT_A2_FILTER, OPT_READ = 0x0100, 0x0200, 0x8000
-OPT_DEFAULT = OPT_A1_DEVICE | OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD
+OPT_DEFAULT = (OPT_A1_DEVICE | OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD |
+               OPT_FM_DAC)
 
 
 def profile_int(value):
@@ -367,6 +368,7 @@ class SettingsTest(unittest.TestCase):
             ("ES1869.DRV", "Audio1Filter", 0, "SYSTEM.INI"),
             ("ES1869.DRV", "DualPlayback", 1, "SYSTEM.INI"),
             ("ES1869.DRV", "FMRecordDevice", 1, "SYSTEM.INI"),
+            ("ES1869.DRV", "FMKeepsDAC", 1, "SYSTEM.INI"),
             ("ES1869.DRV", "Audio2Oversampling", 0, "SYSTEM.INI"),
             ("ES1869.DRV", "Audio2Filter", 0, "SYSTEM.INI")])
 
@@ -379,6 +381,13 @@ class SettingsTest(unittest.TestCase):
                     d = self.enable({("ES1869.DRV", key): value})
                     self.assertEqual(d.opts, OPT_READ | OPT_DEFAULT |
                                      (bit if on else 0))
+        # FMKeepsDAC: on unless 0
+        for value, on in (("1", True), ("0", False), (" 2", True),
+                          ("yes", False), ("", False)):
+            with self.subTest(key="FMKeepsDAC", value=value):
+                d = self.enable({("ES1869.DRV", "FMKeepsDAC"): value})
+                self.assertEqual(d.opts, OPT_READ | OPT_DEFAULT if on
+                                 else (OPT_READ | OPT_DEFAULT) & ~OPT_FM_DAC)
 
     def test_other_sections_ignored(self):
         d = self.enable({("ES1869.VXD", "Audio2Filter"): "1",
@@ -412,11 +421,15 @@ HOOKS = [
     (3, 0x47E2, 0x47E3),    # the device structure: the Audio 1 player after
     (3, 0x4898, 0x4899),    # hw_init: es_restore_mixer, the Audio 2 mode
     (3, 0x4B57, 0x4B58),    # the first enable: es_read_config, SYSTEM.INI
+    (3, 0x4BDE, 0x4BDF),    # the enable's 7Fh: es_fm_dac
+    (3, 0x4BE2, 0x4BE6),    # and its 117h: es_dac_enable
     (3, 0x4D1C, 0x4D1D),    # APM resume: es_wid_resume, and the player
     (3, 0x4E21, 0x4E22),    # the last disable's record stop: a1_disable
     (3, 0x4FD9, 0x4FDA),    # the MPU-401 release's 7Fh: es_fm_dac
+    (3, 0x4FDD, 0x4FE1),    # and its 117h: es_dac_si
     (5, 0x041B, 0x041C),    # the mixer's Wave target: es_mix_wod_caps
     (5, 0x206E, 0x206F),    # the FM driver's close's 7Fh: es_fm_dac
+    (5, 0x2075, 0x2079),    # and its 117h: es_dac_bx
     (6, 0x2D79, 0x2D7A),    # playback start's D3h through a1_d3_gate
     (6, 0x2DE7, 0x2DE8),    # playback start: 71h read through a2_mode_read
     (6, 0x2DEC, 0x2DEC),    # and or al,02h (ESS: 12h)

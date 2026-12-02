@@ -109,16 +109,19 @@ void info_text(char *buf, unsigned size) {
   u16 flags;
   DWORD wt;
   struct wavestat ws;
-  int err;
+  int err, wave;
 
   winio_path_text(path, sizeof(path));
   sprintf(p, "Access path:\t%s\r\n", path);
+  wave = wave_live(&ws);
   err = drvcfg_get(DRVCFG_WAVETABLE, &wt);
   if (err >= 0)
     sprintf(ADD, "Music DAC:\t%s\r\n",
             err && wt ? "FM keeps it (ESSWaveTableChip)"
-                      : "I2S has it while no MIDI program is open "
-                        "(ESS's default)");
+            : ws.rebuilt && (ws.opts & WAVE_OPT_FM_DAC)
+                ? "FM keeps it unless I2S data comes in (FMKeepsDAC)"
+                : "I2S has it while no MIDI program is open "
+                  "(ESS's default)");
   if (!vxd.entry) {
     strcat(p, "ES1869.VXD:\tnot loaded\r\n");
   } else {
@@ -178,7 +181,7 @@ void info_text(char *buf, unsigned size) {
     if (vxd_mpu_info(&port, &irq) == 0)
       sprintf(ADD, "MPU info (0301):\tport %03Xh, IRQ %u\r\n", port, irq);
   }
-  if (wave_live(&ws) > 0)
+  if (wave > 0)
     strcat(p, "Wave driver:\tES1869.DRV isn't loaded\r\n");
   else
     wavestat_text(&ws, p);

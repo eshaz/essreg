@@ -89,14 +89,17 @@ keeps its old value, and any sections of your own in the file stay.
 ### The music DAC
 
 ESS's driver gives the music DAC to the I2S input (mixer 7Fh bit 0) whenever
-no program has the MIDI synthesizer open. FM from a DOS box or another
-program then doesn't play at all on cards whose MODE pin enables I2S, and on
-other cards it plays at the IIS line's volume. The rebuilt `ES1869.VXD`
-gives a DOS box's FM the music DAC by itself.
+no program has the MIDI synthesizer open. The notes that a MIDI player
+leaves fading at its close are cut off, and FM from a DOS box or another
+program doesn't play at all on cards whose MODE pin enables I2S, and on
+other cards plays at the IIS line's volume. The rebuilt `ES1869.DRV` keeps
+the DAC and its volume on FM unless I2S data has come in (`FMKeepsDAC`,
+[docs/DRIVER_CONFIG.md](docs/DRIVER_CONFIG.md#62-es1869drv)), and the
+rebuilt `ES1869.VXD` gives a DOS box's FM the music DAC by itself.
 
-Options > *FM keeps the music DAC*, or `essctl /i2s=off`, stops this, so
-that FM has the DAC at all times, and `/i2s=on` goes back to ESS's default.
-The option sets `ESSWaveTableChip` in the driver's registry settings, which
+Options > *FM keeps the music DAC*, or `essctl /i2s=off`, keeps FM on the
+DAC at all times, also with ESS's driver, and `/i2s=on` goes back. The
+option sets `ESSWaveTableChip` in the driver's registry settings, which
 ESS's driver reads when Windows starts
 ([docs/DRIVER_CONFIG.md](docs/DRIVER_CONFIG.md)), and essctl also clears 7Fh
 bit 0 at once. The Windows mixer then leaves out the IIS line. Until a

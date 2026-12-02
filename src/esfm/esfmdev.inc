@@ -83,6 +83,12 @@ OPT_MPC         equ 0x4000      ; MpcSongs: a song's base-level copy left out
 OPT_READ        equ 0x8000      ; SYSTEM.INI was read
 OPT_DEFAULT     equ 0x6FFF
 
+; ESFM_FIX: the changes that fix_opts has no room for (fix_opts2), from
+; version 9 of the status block (esfmini.asm)
+OPT2_RELEASE    equ 0x0001      ; Opl3Release: device 1's notes release at
+                                ; its close
+OPT2_DEFAULT    equ 0x0001
+
 ; ESFM_FIX: General MIDI state (esfmgm.asm), after ESS's fields.  The fixed
 ; driver allocates DEV_FIX_SIZE bytes for each device
 DEV_GM_MOD      equ 0x311   ; 16 bytes: controller 1 (modulation)
@@ -181,3 +187,5 @@ OPL_VOICES      equ 18
 OPL_HAS         equ 1       ; DEV_OPL_READY: device 1 has the chip,
                             ; out of native mode, from its open
 OPL_ENGINE      equ 2       ; its General MIDI set the chip up
+OPL_TAIL        equ 4       ; device 1 closed with its notes releasing: the
+                            ; chip in OPL3 mode until the next chip_reset

@@ -3636,12 +3636,18 @@ L5_202B:
         or al,0x1                                       ; 206A
         push ax                                         ; 206C
 %if ES1869_FIX
-        callf es_fm_dac, R5_2070, R5_0B39       ; essreg: FM kept while recorded
+        callf es_fm_dac, R5_2070, R5_0B39       ; essreg: FM keeps the DAC
 %else
         callf mixer_write, R5_2070, R5_0B39             ; 206D far seg1
 %endif
         mov bx,[bp-0x2]                                 ; 2072
+%if ES1869_FIX
+        push cs                         ; essreg: 1 where FM kept the DAC
+        call es_dac_bx
+        nop
+%else
         mov byte [bx+0x117],0x0                         ; 2075
+%endif
         push bx                                         ; 207A
         push word [bx]                                  ; 207B
         mov ax,0x1                                      ; 207D
@@ -7496,6 +7502,10 @@ L5_3D72:
         db 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x02, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x02, 0x00, 0x00, 0x00, 0xFF ; 64B7
         db 0xFF, 0x02, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x03 ; 64C7
         db 0x00, 0x00, 0x00, 0x02, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02, 0x00 ; 64D7
+
+%if ES1869_FIX
+%include "fmkeep.asm"
+%endif
 
 seg5_data_end:
 
