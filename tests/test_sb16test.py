@@ -588,15 +588,20 @@ class VxDTest(Checks, unittest.TestCase):
         return VxDCard(dma2=3)
 
 
+LATE_US = 2500      # "late": about 220 words of a 44.1 kHz stereo transfer
+
+
 class TornRun(Run):
     """the checks with the game's readings of its 16-bit count (C6h,
     channel 5) tampered with once ctl.poll16's polling starts, past the
     other checks' few readings: "tear" arms a torn reading of the card's
     8-bit channels before every `every`th reading, which a front reads the
     count from, "tear16" one of channel 5 itself, which the game reads
-    under EMM386, and "old" hands every `every`th reading over 128 words
+    under EMM386, "old" hands every `every`th reading over 128 words
     short, as a front without the two-readings rule handed the game a torn
-    reading of the 8-bit channel, halved"""
+    reading of the 8-bit channel, halved, and "late" lets 2.5 ms pass
+    between the low and the high byte of every `every`th reading, as
+    Windows runs another VM between the two in a DOS box"""
 
     def __init__(self, card, front, mode, every=8, **kw):
         self.mode, self.every = mode, every
@@ -620,6 +625,8 @@ class TornRun(Run):
             dmac = self.card.chip.dmac
             dmac.tear((5,) if self.mode == "tear16" else (0, 1, 2, 3))
         v = Run._inb.__wrapped__(self, port)
+        if on and low and self.mode == "late":
+            self.card.wait(LATE_US)
         if on and self.mode == "old":
             if low:
                 self.borrow = int(v < 0x80)
@@ -655,6 +662,20 @@ class Poll16Test(unittest.TestCase):
                 self.assertEqual(self.counts(res[1]), (0, 0, 0, 0))
                 self.assertTrue(card.chip.dmac.torn)    # the front's took them
 
+    def test_vxd_reading_from_one_moment(self):
+        """in a DOS box VDMAD tells the VxD of each byte the game reads:
+        Windows may run another VM between a reading's low and high byte,
+        and the high byte is still the one of the low byte's reading, so
+        the count neither tears nor steps back"""
+        for every in (3, 8):
+            with self.subTest(every=every):
+                card = VxDCard(dma2=3)
+                run = TornRun(card, True, "late", every=every)
+                self.assertEqual(run.errors, [])
+                res = run.results()["ctl.poll16"]
+                self.assertEqual(res[0], "PASS", res)
+                self.assertEqual(self.counts(res[1]), (0, 0, 0, 0))
+
     def test_emm386_counts_the_8237s_own(self):
         card = TSRCard("emm", dma2=5)
         run, res = self.poll(card, "tear16")
@@ -676,15 +697,17 @@ class Poll16Test(unittest.TestCase):
 # --- the program --------------------------------------------------------------
 
 def exe_run(card, tail, keys="", files=None, vxd=None, umb=None,
-            env="BLASTER=A220 I5 D1 H5 P330 T6"):
+            env="BLASTER=A220 I5 D1 H5 P330 T6", tick_lag=None, exe=EXE):
     """build/sb16test.exe on card until it exits, with files on the disk
-    (in a DOS box with vxd, and a program in upper memory with umb, as
-    dosrun has them): the runner and the exit code"""
+    (in a DOS box with vxd, whose BIOS ticks lag the PIT by tick_lag, and a
+    program in upper memory with umb, as dosrun has them): the runner and
+    the exit code"""
     from dosrun import Dos
-    with open(EXE, "rb") as f:
+    with open(exe, "rb") as f:
         exe = f.read()
     card.record_from(Input(card))
-    d = Dos(exe, card, env=env, keys=keys, vxd=vxd, umb=umb)
+    d = Dos(exe, card, env=env, keys=keys, vxd=vxd, umb=umb,
+            tick_lag=tick_lag)
     for name, data in (files or {}).items():
         d.files[name] = bytearray(data)
     return d, d.run(tail)
@@ -742,7 +765,8 @@ class ExeModelTest(unittest.TestCase):
         """what the report says of the machine"""
         for line in ("dos: 7.10", "windows: not running",
                      "esssb16: not resident", "piix4: none on PCI bus 0",
-                     "blaster: A220 I5 D1 H5 P330 T6"):
+                     "blaster: A220 I5 D1 H5 P330 T6",
+                     "clock: the PIT and the BIOS's ticks"):
             self.assertIn(line, self.lines)
 
     def test_left_as_it_was(self):
@@ -950,6 +974,26 @@ class ExePersonTest(unittest.TestCase):
             self.assertEqual([(c[0], c[3]) for c in d.vxd_calls],
                              [(0x0001, 0xE9), (0x0400, None)])
             self.assertEqual(d.vxd_calls[1][2], 0x00012345)
+
+    def test_dos_box_clock(self):
+        """in a Windows DOS box the VM's BIOS ticks come late at times, more
+        than a period behind the PIT, as Windows hands the VM its timer
+        interrupts while other VMs run: the clock is VTD's, and every
+        transfer's interrupts and rate come out as on the card, where the
+        ticks and the PIT together slipped by a tick and stepped back"""
+        adi = bytearray(0xE9)
+        struct.pack_into("<I", adi, 0x55, 0x00012345)
+
+        def lag(us):            # 60 ms behind in every other 200 ms
+            return 60000 if int(us) // 200000 % 2 else 0
+        d, code = exe_run(ModelCard(), "/A /T /Q",
+                          vxd={"adi": bytes(adi), "info": None},
+                          tick_lag=lag)
+        lines = report(d)
+        self.assertIn("clock: Windows' timer (VTD 0100h), in a DOS box",
+                      lines)
+        self.assertEqual(code, 0, [x for x in lines if " FAIL " in x])
+        self.assertGreater(d.vtd_calls, 1000)
 
     def test_recorded_run(self):
         """/R: the level tone until Enter, then each listening sound after

@@ -28,6 +28,9 @@ static void (*irq_fn)(void);
 static u8 irq_num, vect, irq_on_pic2, old_mask, hooked;
 static u8 pit_mode2;
 static u32 last_now;
+static u8 vtd_on;            // the clock is VTD's (a Windows DOS box)
+static u16 vtd_seg, vtd_off; // VTD's API entry
+static u32 vtd_base;
 
 static int report_fd = -1;
 static int report_bad;
@@ -56,19 +59,102 @@ void plat_unlock(void) {
 
 // --- the clock ---------------------------------------------------------------
 
-void plat_pit_init(void) {
-  unsigned f = save_flags();
+// VTD's clock: function 0100h of its API, EDX:EAX in 840 ns units since
+// Windows started, which is the PIT's rate; the low dword. The handler's
+// path reads it too, so every 32-bit register the call may change is kept
+// and nothing takes the address of a local.
+// clang-format off
+static u32 vtd_time(void) {
+  u16 lo = 0, hi = 0;
 
+  _asm {
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+    push es
+    push bp
+    mov ax, 0x0100
+    push vtd_seg
+    push vtd_off
+    mov bp, sp
+    call dword ptr [bp]
+    pop bp
+    pop bp
+    pop bp
+    mov lo, ax
+    shr eax, 16
+    mov hi, ax
+    pop es
+    pop edi
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    pop eax
+  }
+  return ((u32)hi << 16) | lo;
+}
+
+// in a Windows DOS box, VTD's API (int 2Fh 1684h, BX 5), if its function
+// 0000h answers with CF clear
+static int vtd_find(void) {
+  union REGS r;
+  struct SREGS sr;
+  u16 fl = 1;
+
+  if (!plat_windows())
+    return 0;
+  segread(&sr);
+  r.x.ax = 0x1684;
+  r.x.bx = 0x0005;
+  r.x.di = 0;
+  sr.es = 0;
+  int86x(0x2F, &r, &r, &sr);
+  if (sr.es == 0 && r.x.di == 0)
+    return 0;
+  vtd_seg = sr.es;
+  vtd_off = r.x.di;
+  _asm {
+    push bp
+    xor ax, ax
+    push vtd_seg
+    push vtd_off
+    mov bp, sp
+    call dword ptr [bp]
+    pop bp
+    pop bp
+    pop bp
+    pushf
+    pop fl
+  }
+  return !(fl & 1);
+}
+// clang-format on
+
+int plat_pit_init(void) {
+  unsigned f;
+
+  if (vtd_find()) {
+    vtd_base = vtd_time();
+    vtd_on = 1;
+    return 1;
+  }
+  f = save_flags();
   outp(0x43, 0x34);
   outp(0x40, 0);
   outp(0x40, 0);
   put_flags(f);
   pit_mode2 = 1;
+  return 0;
 }
 
 void plat_pit_done(void) {
   unsigned f;
 
+  vtd_on = 0;
   if (!pit_mode2)
     return;
   f = save_flags();
@@ -79,15 +165,18 @@ void plat_pit_done(void) {
   pit_mode2 = 0;
 }
 
-// the PIT's count and the BIOS's ticks, in 1.193 MHz ticks; a wrap whose
-// tick the BIOS hasn't counted yet (its interrupt waits) is added. The
-// interrupts stay off until last_now is written, which the handler's
-// reading also writes.
+// in 1.193 MHz ticks: VTD's clock in a Windows DOS box, else the PIT's
+// count and the BIOS's ticks, where a wrap whose tick the BIOS hasn't
+// counted yet (its interrupt waits) is added. The interrupts stay off
+// until last_now is written, which the handler's reading also writes.
 u32 plat_now(void) {
   u32 ticks, t;
   u16 c;
-  unsigned f = save_flags();
+  unsigned f;
 
+  if (vtd_on)
+    return vtd_time() - vtd_base;
+  f = save_flags();
   ticks = *(u32 __far *)MK_FP(0x40, 0x6C);
   outp(0x43, 0x00);
   c = (u16)inp(0x40);

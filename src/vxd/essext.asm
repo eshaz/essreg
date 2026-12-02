@@ -85,7 +85,7 @@
 ;
 ; Licensed under GPL Version 3.0
 
-ESSREG_VERSION          equ 0x0127
+ESSREG_VERSION          equ 0x0128
 ESSREG_COUNT_AGREE      equ 32          ; two readings of a moving channel
 ESSREG_COUNT_TRIES      equ 4           ; this close agree; readings at most
 ESSREG_FEATURES         equ 0xFFFF      ; mixer, controller, ports, config,
@@ -5822,12 +5822,15 @@ ESSREG_S16_DMA:
 ; address; EDI = ADI
 ESSREG_S16_Notify:
         or      edx,edx
-        jz      ESSREG_S16_DMA_Follow
+        jz      .follow
         cmp     edx,byte 3
-        ja      ESSREG_S16_DMA_Follow
+        ja      .follow
         cmp     edx,byte 1
-        je      ESSREG_S16_Position
+        je      ESSREG_S16_Count_Read
         ret
+.follow:
+        mov     byte [edi+EX_S16_Byte],0
+        jmp     ESSREG_S16_DMA_Follow
 
 ; the VM programmed, masked or unmasked its 16-bit channel, EAX = the
 ; channel's VDMAD handle, EBX = the VM, EDI = ADI: the channel it goes to
@@ -5900,15 +5903,56 @@ ESSREG_S16_DMA_State:
 .out:   popad
         ret
 
+; the VM read a byte of its 16-bit channel's count (VDMAD's EDX = 1, once
+; a byte), EDI = ADI, EBX = the VM. VDMAD keeps the VM's flip-flop and
+; tells its owner nothing of the clear (D8h), so the bytes are taken in
+; turn from the VM's last programming, masking or request of the channel
+; on, the low byte first, as games read the count. At the low byte, a new
+; reading of the channel the transfer goes to; at the high byte, that
+; reading's high byte, as esssb16 answers the game (tests/sbfsm.py,
+; dma_in): a reading's two bytes come from one moment, also where Windows
+; runs another VM between them, and its count can't step back or come out
+; 256 words off
+ESSREG_S16_Count_Read:
+        xor     byte [edi+EX_S16_Byte],1
+        jnz     ESSREG_S16_Position.low
+        jmp     ESSREG_S16_Position.high
+
 ; the VM's view of its 16-bit channel's count, from the channel it goes
-; to, EDI = ADI, EBX = the VM; AL kept
+; to, EDI = ADI, EBX = the VM; AL kept. While the high byte of a reading
+; is to come (EX_S16_Byte), the count keeps that reading's low byte
+; (EX_S16_Low): the least one from the channel's count up that has it, at
+; most 255 words up, and the reading's own where the count moved less
+; than 256 words since
 ESSREG_S16_Position:
         cmp     byte [edi+EX_S16_DMA],0
         je      .out
         pushad
-        call    ESSREG_S16_To_Handle
+        movzx   esi,byte [edi+EX_S16_Byte]
+        jmp     short .read
+.low:   cmp     byte [edi+EX_S16_DMA],0
+        je      .out
+        pushad
+        xor     esi,esi
+        jmp     short .read
+.high:  cmp     byte [edi+EX_S16_DMA],0
+        je      .out
+        pushad
+        mov     esi,1
+.read:  call    ESSREG_S16_To_Handle
         call    ESSREG_Phys_Count       ; ECX = bytes left - 1
         inc     ecx
+        shr     ecx,1                   ; words left
+        lea     edx,[ecx-1]             ; DL: the low byte the VM reads
+        or      esi,esi
+        jnz     .keep
+        mov     [edi+EX_S16_Low],dl
+        jmp     short .set
+.keep:  mov     dh,[edi+EX_S16_Low]
+        sub     dh,dl
+        movzx   edx,dh
+        add     ecx,edx
+.set:   add     ecx,ecx                 ; in bytes
         call    ESSREG_S16_Handle
         or      eax,eax
         jz      .done

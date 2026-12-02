@@ -111,6 +111,10 @@ EX_S16_Halves           equ 0x20F       ; byte: H16_* of Audio 1, and of
 EX_S16_Sick             equ 0x210       ; byte: 1 while the chip took no
                                         ; byte and gets none until its own
                                         ; reset (ESSREG_S16_DSP)
+EX_S16_Byte             equ 0x211       ; byte: 1 while the high byte of the
+                                        ; VM's reading of its 16-bit count
+                                        ; is to come (ESSREG_S16_Count_Read)
+EX_S16_Low              equ 0x212       ; byte: that reading's low byte
 ESSREG_ADI_SIZE         equ 0x214       ; ESS allocated E9h
 
 VSB_RESET               equ 0x01        ; the reset port is at 1

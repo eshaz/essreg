@@ -94,25 +94,31 @@ void wchk_cnt_init(struct wchk_cnt *c) {
 // the count falls as the DMA moves
 static u16 cnt_pos(u16 count) { return (u16)(0xFFFF - count); }
 
-// a series' first reading, which tears_add can't judge, against the next
-// two: counted and left out when it's torn, so that the step from it
-// isn't a step back; 1 then
+// a series' first reading, which tears_add can't judge, against the step
+// of the next two: counted and left out when it's torn, so that the step
+// from it isn't a step back; 1 then. Only a reading ahead is torn, as a
+// byte between the count's two puts it: one behind comes before a pause,
+// Windows running something between it and the next reading, which a step
+// from one side can't tell from a tear
 static int cnt_first_torn(struct tears *t, const u16 *count) {
   s32 step = (s16)(cnt_pos(count[2]) - cnt_pos(count[1]));
   s32 dev = (s16)(cnt_pos(count[0]) - cnt_pos(count[1])) + step;
-  s32 mag = dev < 0 ? -dev : dev;
 
-  if (step < -TEARS_NEAR || step > TEARS_NEAR || mag < TEARS_NEAR)
+  if (step < -TEARS_NEAR || step > TEARS_NEAR || dev < TEARS_NEAR)
     return 0;
   t->readings++;
-  if (mag < 2 * TEARS_NEAR)
+  if (dev < 2 * TEARS_NEAR)
     t->torn128++;
-  else if (mag < 4 * TEARS_NEAR)
+  else if (dev < 4 * TEARS_NEAR)
     t->torn256++;
   else
     t->torn_other++;
-  if (mag > (t->worst < 0 ? -t->worst : t->worst))
+  if (dev > (t->worst < 0 ? -t->worst : t->worst))
     t->worst = dev;
+  if (t->nrec < TEARS_REC)
+    t->rec_first |= (u8)(1 << t->nrec);
+  tears_keep(t, t->readings, cnt_pos(count[0]), cnt_pos(count[1]),
+             cnt_pos(count[2]));
   return 1;
 }
 

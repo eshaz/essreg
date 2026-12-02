@@ -23,7 +23,12 @@ UMBs, and the trapped ports run the TSR's shims on their own CPU. With
 `vxd`, the program runs in a Windows 98 DOS box, as far as int 2Fh tells,
 where ES1869.VXD's API answers functions 0001 and
 0400 (VXD_API.md) with vxd["adi"] and vxd["info"], AX, BX and CX, or None
-for ESS's driver, which fails 0400. With `umb`, (image, paragraphs), a
+for ESS's driver, which fails 0400, and VTD's API answers its version
+(0000h) and its clock (0100h, EDX:EAX at the PIT's rate). There the VM's
+BIOS ticks come as Windows hands it its timer interrupts: with
+`tick_lag`, a function of the time in microseconds, they count that many
+microseconds behind the PIT, which is what a DOS box's ticks do while
+Windows runs other VMs. With `umb`, (image, paragraphs), a
 program is resident in upper memory, as LH loads one: its block joins the
 MCB chain while the program links the UMBs (int 21h 5803h). With `emm386`,
 (major, minor), EMM386 is loaded: DOS runs in V86 mode, which the
@@ -60,6 +65,8 @@ PIT_HZ = 1193182
 PIT_US = 4                  # a PIT access, with the loop around it
 KEY_US = 20                 # the BIOS's look at the keyboard
 VXD_PARA = 0x9F00           # ES1869.VXD's API entry: int E6h, retf
+VTD_PARA = 0x9F10           # VTD's: int E7h, retf
+INT_VTD = 0xE7
 UMB_PARA = 0xC801           # the program in upper memory, its MCB before
 INT_VXD = 0xE6
 ADI_DEVNODE = 0x55
@@ -94,7 +101,7 @@ class Dos(Cpu):
 
     def __init__(self, exe, card, env="BLASTER=A220 I5 D1 H5 P330 T6",
                  keys="", memory=None, vxd=None, umb=None, emm386=None,
-                 noems=False):
+                 noems=False, tick_lag=None):
         tsr = getattr(card, "m", None)
         if memory is None and tsr is not None and hasattr(tsr, "memory"):
             memory = tsr.memory     # the TSR's machine: one first megabyte
@@ -114,6 +121,7 @@ class Dos(Cpu):
         self.alloc_at, self.alloc_last = ALLOC, None   # int 21h 48h's blocks
         self.tsr = tsr
         self.vxd, self.vxd_calls = vxd, []
+        self.tick_lag, self.vtd_calls = tick_lag, 0
         self.umb, self.umb_linked, self.umb_calls = umb, False, []
         self.emm386, self.noems = emm386, noems
         self.emm_traps, self.emm_calls = [], []     # 4A15h: dicts, (BX, SI)
@@ -173,6 +181,7 @@ class Dos(Cpu):
         self.bios_ticks(0)
         if self.vxd is not None:
             self.put(VXD_PARA * 16, bytes((0xCD, INT_VXD, 0xCB)))
+            self.put(VTD_PARA * 16, bytes((0xCD, INT_VTD, 0xCB)))
         if self.umb is not None:
             image, paras = self.umb
             self.mcb(UMB_PARA - 1, b"M", UMB_PARA, paras)
@@ -205,8 +214,10 @@ class Dos(Cpu):
         return c.clock.us if hasattr(c, "clock") else c.chip.clock.us
 
     def pit_count(self):
-        clocks = int(self.now_us() * PIT_HZ / 1e6)
-        self.bios_ticks(clocks >> 16)
+        us = self.now_us()
+        clocks = int(us * PIT_HZ / 1e6)
+        late = int(self.tick_lag(us) * PIT_HZ / 1e6) if self.tick_lag else 0
+        self.bios_ticks(max(clocks - late, 0) >> 16)
         if self.pit_mode == 2:
             return (-clocks) & 0xFFFF
         return (-2 * clocks) & 0xFFFF
@@ -340,13 +351,16 @@ class Dos(Cpu):
             elif ax == 0x1687:
                 self.w16("eax", 0x8687)     # no DPMI host
             elif ax == 0x1684:
-                there = self.vxd is not None and self.r16("ebx") == 0x3B07
-                self.w16("es", VXD_PARA if there else 0)
+                box, bx = self.vxd is not None, self.r16("ebx")
+                self.w16("es", VXD_PARA if box and bx == 0x3B07 else
+                         VTD_PARA if box and bx == 0x0005 else 0)
                 self.w16("edi", 0)
             elif ax == 0x4A15 and self.emm386 is not None:
                 self._emm_4a15()
         elif intno == INT_VXD:
             self._vxd_api()
+        elif intno == INT_VTD:
+            self._vtd_api()
         elif intno == 0x16:
             ah = self.r16("eax") >> 8
             flags = self.r("eflags")
@@ -390,6 +404,23 @@ class Dos(Cpu):
                 "<I", adi, ADI_DEVNODE)[0]:
             for reg, v in zip(("eax", "ebx", "ecx"), info):
                 self.w16(reg, v)
+            self.carry(False)
+        else:
+            self.carry(True)
+
+    def _vtd_api(self):
+        """VTD's 0000h, its version, and 0100h, EDX:EAX the time in the
+        PIT's 840 ns units; anything else fails"""
+        ax = self.r16("eax")
+        if ax == 0x0000:
+            self.w16("eax", 0x0400)
+            self.carry(False)
+        elif ax == 0x0100:
+            self.vtd_calls += 1
+            self.card.wait(PIT_US)
+            t = int(self.now_us() * PIT_HZ / 1e6)
+            self.w("eax", t & 0xFFFFFFFF)
+            self.w("edx", t >> 32)
             self.carry(False)
         else:
             self.carry(True)

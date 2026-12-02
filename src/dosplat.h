@@ -7,9 +7,13 @@
  *
  * The clock is the PIT's channel 0 in mode 2, which counts down by one at
  * 1.193 MHz, with the BIOS's ticks above it; mode 3, the BIOS's, counts by
- * two and can't be read in between. The interrupt handler runs on
- * whatever stack it interrupts, so nothing on its path takes the address
- * of a local. DOS only, small model.
+ * two and can't be read in between. In a Windows DOS box it is VTD's clock
+ * instead, function 0100h of the VTD's API, at the same rate: there the
+ * VM's BIOS ticks come as Windows hands it its timer interrupts, up to a
+ * period or more away from the PIT's count, so the two together slip by a
+ * tick (55 ms) and can step back. The interrupt handler runs on whatever
+ * stack it interrupts, so nothing on its path takes the address of a
+ * local. DOS only, small model.
  *
  * (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
  *
@@ -34,8 +38,9 @@ struct plat_blaster {
 void plat_lock(void);
 void plat_unlock(void);
 
-// the clock: the PIT's channel 0 in mode 2, then back in the BIOS's mode 3
-void plat_pit_init(void);
+// the clock: the PIT's channel 0 in mode 2, then back in the BIOS's mode 3;
+// in a Windows DOS box VTD's clock, and then plat_pit_init answers 1
+int plat_pit_init(void);
 void plat_pit_done(void);
 u32 plat_now(void);
 

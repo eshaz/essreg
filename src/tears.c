@@ -31,6 +31,18 @@ void tears_init(struct tears *t, u32 ring, u16 slack, u16 jump) {
   t->torn128 = t->torn256 = t->torn_other = 0;
   t->back = t->jumps = 0;
   t->worst = 0;
+  t->nrec = 0;
+  t->rec_first = 0;
+}
+
+void tears_keep(struct tears *t, u32 at, u16 before, u16 of, u16 after) {
+  if (t->nrec >= TEARS_REC)
+    return;
+  t->rec_at[t->nrec] = at;
+  t->rec[t->nrec][0] = before;
+  t->rec[t->nrec][1] = of;
+  t->rec[t->nrec][2] = after;
+  t->nrec++;
 }
 
 void tears_break(struct tears *t) {
@@ -71,6 +83,7 @@ void tears_add(struct tears *t, const u16 *pos, unsigned n) {
         t->torn_other++;
       if (mag > (t->worst < 0 ? -t->worst : t->worst))
         t->worst = dev;
+      tears_keep(t, t->readings - 1, a, b, c);
     }
     if (!t->prev_torn && !torn) {
       if (ab < -(s32)t->slack)

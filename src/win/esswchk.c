@@ -121,7 +121,7 @@
 #include "wchk.h"
 #include "winio.h"
 
-#define VERSION "1.13"
+#define VERSION "1.14"
 #define TITLE "ES1869 Windows checks"
 #define SIM_ENDS 1  // /sim=ends
 #define SIM_PLACE 2 // /sim=place
@@ -846,7 +846,8 @@ static void check_count(int a1) {
   const char *id = a1 ? "vxd.count1" : "vxd.count2";
   char text[WCHK_TEXT];
   u32 i, t0;
-  int j, dev, r, bad = 0;
+  int j, k, dev, r, bad = 0;
+  u16 *v;
   UINT err;
 
   show(IDC_STEP, a1 ? "Audio 1's count through VxD 0004"
@@ -902,6 +903,18 @@ static void check_count(int a1) {
   else
     res(id, r, "%s; the count up to %u, %lu wraps", text, w.most,
         (unsigned long)w.wraps);
+  // the torn readings kept, as counts, with their neighbours
+  for (k = 0; k < w.t.nrec; k++) {
+    v = w.t.rec[k];
+    res(a1 ? "vxd.count1.torn" : "vxd.count2.torn", WCHK_INFO,
+        w.t.rec_first >> k & 1
+            ? "reading %lu, a series' first: count %u, then %u and %u"
+            : "reading %lu: count %u between %u and %u",
+        (unsigned long)w.t.rec_at[k],
+        (unsigned)(0xFFFF - v[w.t.rec_first >> k & 1 ? 0 : 1]),
+        (unsigned)(0xFFFF - v[w.t.rec_first >> k & 1 ? 1 : 0]),
+        (unsigned)(0xFFFF - v[2]));
+  }
 }
 
 // --- a1.position

@@ -132,6 +132,32 @@ static void test_cnt(void) {
   CHECK_EQ(w.t.back, 1);
   CHECK_EQ(w.wraps, 0);
   CHECK_EQ(wchk_count(&w, 1, text), WCHK_FAIL);
+  // a series' first reading behind the next two's step, as before a pause
+  // in the readings: not torn, nor a step back
+  wchk_cnt_init(&w);
+  for (j = 0; j < 250; j++)
+    c[j] = ring_count(3000 + 3 * j + (j ? 96 : 0));
+  wchk_cnt_add(&w, c, 250);
+  CHECK_EQ(tears_torn(&w.t) + w.t.back, 0);
+  CHECK_EQ(w.t.nrec, 0);
+  CHECK_EQ(wchk_count(&w, 1, text), WCHK_PASS);
+  // torn readings kept with their neighbours, a series' first marked
+  wchk_cnt_init(&w);
+  for (j = 0; j < 250; j++)
+    c[j] = ring_count(3000 + 3 * j);
+  c[0] -= 256;
+  c[100] -= 256;
+  wchk_cnt_add(&w, c, 250);
+  CHECK_EQ(w.t.torn256, 2);
+  CHECK_EQ(w.t.nrec, 2);
+  CHECK_EQ(w.t.rec_first, 1);
+  CHECK_EQ(w.t.rec_at[0], 1);
+  CHECK_EQ(0xFFFF - w.t.rec[0][0], c[0]);
+  CHECK_EQ(0xFFFF - w.t.rec[0][1], c[1]);
+  CHECK_EQ(w.t.rec_at[1], 101);
+  CHECK_EQ(0xFFFF - w.t.rec[1][0], c[99]);
+  CHECK_EQ(0xFFFF - w.t.rec[1][1], c[100]);
+  CHECK_EQ(0xFFFF - w.t.rec[1][2], c[101]);
   // a count that stands: the device didn't play
   wchk_cnt_init(&w);
   for (j = 0; j < 250; j++)

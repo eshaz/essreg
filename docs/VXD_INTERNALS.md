@@ -568,10 +568,18 @@ answers with the DAC channel's count in words (`VDMAD_Get_Phys_Count` and
 block, so a program that polls the position sees it move. Since 1.26 it
 reads that count until two readings agree within 32 bytes
 (`ESSREG_Phys_Count`), as a reading taken while a byte comes between the
-count's low and high byte is 256 off. Mixer 81h picks the 16-bit channel:
-the one `SoundBlaster16DMA` names, or none, when the program plays 16-bit
-sound through the 8-bit channel, which it programs itself. Another channel
-only reads back, because the VxD has just the one from VDMAD.
+count's low and high byte is 256 off. Since 1.28 it reads the channel only
+at the program's low byte, keeps that reading's low byte (`EX_S16_Low`), and
+answers the high byte from the same reading, as a Sound Blaster 16's
+controller latches nothing but the program reads both bytes of one count
+(`ESSREG_S16_Count_Read`): VDMAD tells of each byte read, but not of the
+clearing of the flip-flop, so `EX_S16_Byte` takes the bytes in turn from the
+channel's last programming, masking or unmasking. A reading of each byte,
+with Windows running another VM between the two, could step back by the
+bytes played meanwhile. Mixer 81h picks the 16-bit channel: the one
+`SoundBlaster16DMA` names, or none, when the program plays 16-bit sound
+through the 8-bit channel, which it programs itself. Another channel only
+reads back, because the VxD has just the one from VDMAD.
 
 ESS's hardware interrupt procedure requests the owner VM's interrupt without
 acknowledging the chip. The program's handler reads 82h, which the front
@@ -811,7 +819,7 @@ it by hand:
    `ES1869VX.ORG` in the same directory, the name essinst uses too.
 2. Copy `build\ES1869.VXD` over `C:\WINDOWS\SYSTEM\ES1869.VXD`.
 3. Restart Windows. essctl's *Device information* page now shows "Register
-   API: version 1.27".
+   API: version 1.28".
 
 If sound stops working, run `essinst /restore`. If Windows doesn't start,
 restart, press F8 at "Starting Windows 95", choose *Command prompt only*,

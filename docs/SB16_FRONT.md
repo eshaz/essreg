@@ -41,7 +41,14 @@ between the reads of the count's low and high byte, and the reading is then
 256 bytes, 128 of the game's words, off. So they read it until two readings
 agree within 32, four at most, and keep the last (`ch8_read` in the TSR and
 the reference, `ESSREG_Phys_Count` in the VxD). The scene `position16_torn`
-tears one reading of the 8-bit channels before each of the game's reads.
+tears one reading of the 8-bit channels before each of the game's reads. The
+game reads the count a byte at a time, and all three answer both bytes from
+one reading: the high byte from the reading that the low byte came from
+(`vhigh` in the reference, `EX_S16_Low` in the VxD). The VxD, which VDMAD
+tells of each byte read but not of the clearing of the flip-flop, takes the
+bytes in turn from the last programming or unmasking
+(`ESSREG_S16_Count_Read`), so that a game's reading never steps back when
+Windows runs another VM between its two bytes.
 
 ## The operations
 

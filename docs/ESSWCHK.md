@@ -55,7 +55,11 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   each burst is judged by itself, broken where the count jumps up as the
   driver's ring of two blocks wraps, so neither the gaps nor the ring's size
   matter; a burst that took over 40 ms is left out. The count has to move,
-  and may not step back.
+  and may not step back. A burst's first reading has no reading before it,
+  so it is torn only when it comes out ahead of the next two by a torn byte:
+  one behind them comes before a pause, while Windows ran something else.
+  From version 1.14, an INFO line gives each of the first three torn
+  readings with the readings around it.
 * **a1.position**: the Audio 1 device streams for a minute while esswchk
   asks for its position in bursts of 250. The position never steps back, and
   never moves faster than the stream plays. A torn count in the player would

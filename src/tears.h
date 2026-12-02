@@ -31,6 +31,7 @@
 #include "esstypes.h"
 
 #define TEARS_NEAR 96 // neighbours this close agree; this far off is torn
+#define TEARS_REC 3   // torn readings kept, with their neighbours
 
 struct tears {
   u32 ring;       // positions run 0 to ring - 1, then wrap
@@ -46,7 +47,15 @@ struct tears {
   u32 back;       // steps back past slack, torn readings left out
   u32 jumps;      // steps forward past jump, torn readings left out
   s32 worst;      // the torn reading farthest off, signed, 0 if none
+  u8 nrec;        // torn readings kept, TEARS_REC at most
+  u8 rec_first;   // bit n: kept reading n began a series (wchk.c)
+  u32 rec_at[TEARS_REC]; // each one's reading, from 1
+  u16 rec[TEARS_REC][3]; // the positions before it, of it and after it,
+                         // or a series' first's: its own and the next two
 };
+
+// a torn reading kept, the at'th, with its neighbours' positions
+void tears_keep(struct tears *t, u32 at, u16 before, u16 of, u16 after);
 
 void tears_init(struct tears *t, u32 ring, u16 slack, u16 jump);
 
