@@ -96,6 +96,7 @@ The Class column tells how safe a function is to call:
 | 040C | essext  | info           | Owner and status information           |
 | 040D | essext  | ownership      | Take the DSP from a DOS box to record  |
 | 040E | essext  | info           | MIDI drivers declared to Windows       |
+| 040F | essext  | info           | Windows' clock, for a DOS program      |
 
 `ES1869.DRV` uses group 0, including 0006, 0007, 0009 and 000B, and group 2.
 `ESFM.DRV` uses group 1, and 040E of the rebuilt driver's group 4, and
