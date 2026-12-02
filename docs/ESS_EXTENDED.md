@@ -856,7 +856,9 @@ Under DOS and Windows:
   the chip playing, though the chip drove no data there.
 * So a recording with Type F on is still to try, in a DOS started from the
   boot menu without Windows, where `essreg tf` would show it on. essprobe's
-  `typef` group is that case.
+  `typef` group is that case: from version 2.3 every DMA mode, playback and
+  recording, with Type F off and then on, which `TYPEF.BAT` runs and resumes
+  after a power cycle ([ESSPROBE.md](ESSPROBE.md#the-typef-group)).
 
 `essreg tf` reads 76h and 77h and says whether Type F is on for Audio 1's
 channel (PnP 74h). `tf=0` and `tf=1` change only the register that names

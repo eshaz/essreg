@@ -740,11 +740,13 @@ EMM386, what the engines do to the rest of the machine, and a game's refills
 behind the DMA, about a hundred cases. It writes `ESSPROBE.TXT`, to send
 back. `/R` plays each case's sound after a DTMF marker, for a recorder, and
 [`tools/essprec.py`](tools/essprec.py) analyzes the recording;
-[docs/ESSPROBE.md](docs/ESSPROBE.md) has the steps. `/C:typef` records under
-the PIIX4's Type F DMA timing, which can stop the machine, so it runs only
-when asked for, and `/K` goes on after a case that stopped it. Version 2.0
-measures what the drivers' fixes rest on: torn readings of a DMA count, the
-clocks, the FM's sides and rate, and the ADC's top rate.
+[docs/ESSPROBE.md](docs/ESSPROBE.md) has the steps. `/C:typef` runs every
+DMA mode with the PIIX4's Type F DMA timing off and then on, which can stop
+the machine, so it runs only when asked for, and `/K` goes on after a case
+that stopped it; `TYPEF.BAT` runs it that way from a DOS started straight
+from the boot menu (version 2.3). Version 2.0 measures what the drivers'
+fixes rest on: torn readings of a DMA count, the clocks, the FM's sides and
+rate, and the ADC's top rate.
 
 ## [`esswchk.exe`](build)
 

@@ -65,9 +65,14 @@ IDLE_US = 25                # the time an idle() of the cases takes
 GROUPS = ("env", "rst", "a1", "a2", "both", "h1", "h4", "stream", "fix",
           "lvl", "mpu", "meas")
 OPTIN = ("typef",)          # only when named
-TYPEF = ["typef.m54_b2", "typef.m54_b0", "typef.m54_b1", "typef.m14_b0",
-         "typef.m14_b1", "typef.m14_b2", "typef.m14_hold1",
-         "typef.m14_linux"]
+# the typef group: the bridge as found, then each transfer with Type F
+# off and then on for its channel; p2 is Audio 2's, on DMA 5 here
+TF_MODES = ["p1_s_b0", "p1_s_b2", "p1_d_b1", "p1_d_b2", "p2_s_t0",
+            "p2_d_t1", "p2_d_t2", "p2_d_t3", "r1_s_b0", "r1_s_b1",
+            "r1_s_b2", "r1_d_b0", "r1_d_b1", "r1_d_b2", "r1_d_hold1",
+            "r1_d_linux", "p1_k_b2", "p2_k_t2", "r1_k_b2"]
+TYPEF = ["typef.found"] + ["typef.%s.%s" % (tf, m) for tf in ("off", "on")
+                           for m in TF_MODES]
 MEAS = ["meas.torn1", "meas.torn2", "meas.agree1", "meas.agree2",
         "meas.clk768", "meas.fmrate", "meas.fm4", "meas.fm5", "meas.adc52"]
 EXPECTS = {"tone", "left", "right", "dual", "low", "none", "pause", "lpause",
@@ -97,6 +102,7 @@ ESC = ctypes.CFUNCTYPE(ctypes.c_int)
 KEEP = ctypes.CFUNCTYPE(None, ctypes.POINTER(u8), u16)
 PHYS = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(IO), u16)
 BRIDGE = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(u8))
+BRIDGE_SET = ctypes.CFUNCTYPE(ctypes.c_int, u8, u8, ctypes.POINTER(u8))
 
 
 class HAL(ctypes.Structure):
@@ -104,7 +110,8 @@ class HAL(ctypes.Structure):
                 ("poke", MEM), ("peek", MEM), ("lock", VOID),
                 ("unlock", VOID), ("hook", HOOK), ("irq_mask", MASK),
                 ("ask", ASK), ("line", TEXT), ("say", TEXT), ("esc", ESC),
-                ("keep", KEEP), ("phys", PHYS), ("bridge", BRIDGE)]
+                ("keep", KEEP), ("phys", PHYS), ("bridge", BRIDGE),
+                ("bridge_set", BRIDGE_SET)]
 
 
 class CARD(ctypes.Structure):
@@ -197,7 +204,9 @@ class Run:
                        ESC(lambda: 0), KEEP(self._keep),
                        PHYS(self._phys) if phys else PHYS(),
                        BRIDGE(self._bridge) if getattr(card, "pci", None)
-                       else BRIDGE())
+                       else BRIDGE(),
+                       BRIDGE_SET(self._bridge_set)
+                       if getattr(card, "pci", None) else BRIDGE_SET())
         env = (ctypes.c_char_p * 2)(b"machine: the host tests", None)
         self.info = CARD(0x220, 1000000, AREA, 0, env,
                          hung.encode() if hung else None)
@@ -294,6 +303,30 @@ class Run:
                 r[0], r[1] = bus.cfg(dev, 0x76), bus.cfg(dev, 0x77)
                 return dev
         return -1
+
+    @_guard
+    def _bridge_set(self, ch, on, r):
+        """piix4_typef: only the register that names ch, one byte at CFCh
+        + (the register & 3), CF8h put back"""
+        from pcicfg import PCI_ADDR, PCI_DATA
+        bus = self.card.pci
+        dev = self._bridge(r)
+        if dev < 0:
+            return -1
+        regs = [r[0], r[1]]
+        named = [i for i in (0, 1) if regs[i] & 7 == ch]
+        if not named:
+            return -1
+        i = named[0]
+        v = regs[i] | 0x80 if on else regs[i] & 0x7F
+        if v == regs[i]:
+            return 0
+        old = bus.addr
+        bus.write(PCI_ADDR, 4, 0x80000000 | dev << 11 | 0x74)
+        bus.write(PCI_DATA + (0x76 + i) % 4, 1, v)
+        bus.write(PCI_ADDR, 4, old)
+        self._bridge(r)
+        return 1
 
     def text(self, case):
         return " / ".join(d for _r, d in self.results.get(case, []))
@@ -469,9 +502,11 @@ class ModelTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
 class TypefTest(unittest.TestCase):
-    """the typef group on the laptop's bus, which only runs when named:
-    Audio 1 records into its buffer through the channel in write mode, a
-    START line before each start, and the question first"""
+    """the typef group on the laptop's bus, which only runs when named: the
+    bridge as found, then every DMA mode with Type F off and then on for the
+    transfer's channel, each set through the register that names the
+    channel only, a START line before each transfer, the question first,
+    and the registers put back at the end"""
 
     @classmethod
     def setUpClass(cls):
@@ -484,20 +519,53 @@ class TypefTest(unittest.TestCase):
         res = self.probe.results
         self.assertEqual(self.probe.errors, [])
         self.assertEqual(sorted(res), sorted(TYPEF))
-        for cid in TYPEF:
+        self.assertEqual(res["typef.found"], [(
+            "INFO", "77h=89h, Type F on for DMA 1; 76h=8Dh, Type F on for "
+            "DMA 5")])
+        for cid in TYPEF[1:]:
             self.assertEqual([r for r, _d in res[cid]], ["PASS"], cid)
             text = self.probe.text(cid)
-            self.assertIn("77h=89h, Type F on for DMA 1", text)
-            self.assertRegex(text, r"44\d\d\d Hz measured, 44\d\d\d set")
-            self.assertRegex(text, r"(\d+) of the buffer's \1 bytes written")
+            tf, mode = cid.split(".")[1:]
+            ch = 5 if mode.startswith("p2") else 1
+            self.assertIn("Type F %s for DMA %u" % (tf, ch), text)
+            if mode.startswith("r1"):
+                self.assertRegex(text, r"44\d\d\d Hz measured, 44\d\d\d set")
+                self.assertRegex(text,
+                                 r"(\d+) of the buffer's \1 bytes written")
+            else:
+                self.assertRegex(text, r"a%s ch %u 44100 Hz set, 4\d\d\d\d "
+                                 "measured" % (mode[1], ch))
         self.assertEqual(self.card.chip.dmac.bad, [])
         self.assertEqual(self.card.chip.violations, [])
-        self.assertEqual(self.card.pci.writes(), [])    # it only reads
         self.assertEqual(snapshot(self.card), self.before)
 
+    def test_bridge_writes(self):
+        """the run writes only bit 7 of the register that names each
+        transfer's channel, 77h for DMA 1 and 76h for DMA 5, off then on,
+        and puts both back as the BIOS left them"""
+        writes = self.probe.card.pci.writes()
+        self.assertTrue(writes)
+        for dev, reg, v in writes:
+            self.assertEqual(dev, 7)
+            self.assertIn(reg, (0x76, 0x77))
+            self.assertEqual(v & 0x7F, 0x0D if reg == 0x76 else 0x09)
+        self.assertEqual([(r, v) for _d, r, v in writes], [
+            (0x77, 0x09), (0x76, 0x0D), (0x77, 0x89), (0x76, 0x8D)])
+        bus = self.probe.card.pci
+        self.assertEqual((bus.cfg(7, 0x76), bus.cfg(7, 0x77)), (0x8D, 0x89))
+
+    def test_kept_for_a_crash(self):
+        """each channel's setting goes on the restore list before the first
+        change, as found: Type F on for both"""
+        last = max(self.probe.kept, key=len)
+        entries = [last[i:i + 3] for i in range(0, len(last), 3)
+                   if last[i:i + 1] == b"F"]
+        self.assertEqual(entries, [b"F\x01\x01", b"F\x05\x01"])
+        self.assertEqual(self.probe.kept[-1], b"")
+
     def test_start_lines(self):
-        """each case's spec and START reach the report before its result,
-        in the table's order"""
+        """each transfer's spec and START reach the report before its
+        result, in the table's order; found has none"""
         order = []
         for i, line in enumerate(self.probe.lines):
             w = line.split()
@@ -507,15 +575,17 @@ class TypefTest(unittest.TestCase):
                 self.assertEqual(self.probe.lines[i + 1].split()[:2],
                                  [w[0], "PASS"])
                 order.append(w[0])
-        self.assertEqual(order, TYPEF)
+        self.assertEqual(order, TYPEF[1:])
 
     def test_asks_once(self):
-        """one question before the first case, which names the setting"""
+        """one question before the first case, which names both settings
+        and what to do after a stop"""
         self.assertEqual(len(self.probe.asked), 1)
         cid, question = self.probe.asked[0]
         self.assertEqual(cid, "typef")
-        self.assertIn("77h=89h, Type F on for DMA 1", question)
-        self.assertIn("/K", question)
+        self.assertIn("77h=89h, Type F on for DMA 1; 76h=8Dh, Type F on for "
+                      "DMA 5", question)
+        self.assertIn("run TYPEF again", question)
 
     def test_only_by_name(self):
         """a whole run, /C:t and /C:typ take none of them, a case's name
@@ -527,8 +597,10 @@ class TypefTest(unittest.TestCase):
             self.assertFalse([c for c in run.results if c.startswith(
                 "typef")], only)
             self.assertEqual(run.asked, [], only)
-        run = Run(ChipCard(pci=laptop()), only="typef.m14_b2")
-        self.assertEqual(list(run.results), ["typef.m14_b2"])
+        run = Run(ChipCard(pci=laptop()), only="typef.on.r1_d_b2")
+        self.assertEqual(list(run.results), ["typef.on.r1_d_b2"])
+        run = Run(ChipCard(pci=laptop()), only="typef.off")
+        self.assertEqual(sorted(run.results), sorted(TYPEF[1:20]))
 
     def test_esc(self):
         """Esc at the question: no case runs"""
@@ -538,31 +610,51 @@ class TypefTest(unittest.TestCase):
         self.assertIn("pass=0 fail=0 info=0 skip=0 (stopped)", run.lines)
 
     def test_hung(self):
-        """/K after typef.m14_b0 stopped the machine: the cases before it
-        are left out, it fails, and the rest run"""
+        """/K after typef.on.r1_d_b0 stopped the machine: the cases before
+        it are left out, it fails, and the rest run"""
         from pcicfg import laptop
+        hung = TYPEF.index("typef.on.r1_d_b0")
         run = Run(ChipCard(pci=laptop()), only="typef",
-                  hung="typef.m14_b0")
-        self.assertEqual(sorted(run.results), sorted(TYPEF[3:]))
-        self.assertEqual(run.results["typef.m14_b0"],
+                  hung="typef.on.r1_d_b0")
+        self.assertEqual(sorted(run.results), sorted(TYPEF[hung:]))
+        self.assertEqual(run.results["typef.on.r1_d_b0"],
                          [("FAIL", "the machine stopped in this case; /K "
                            "went on after it")])
-        for cid in TYPEF[4:]:
+        for cid in TYPEF[hung + 1:]:
             self.assertEqual(run.results[cid][0][0], "PASS", cid)
         self.assertEqual(run.failed, 1)
 
-    def test_type_f_off_or_none(self):
-        """with Type F off the cases record as a comparison, and without
-        a PIIX4 they say so"""
+    def test_after_windows(self):
+        """with neither register naming a channel, as after Windows, the
+        off cases run with Type F off and the on cases skip, saying to start
+        straight in DOS; nothing is written"""
         from pcicfg import laptop
-        run = Run(ChipCard(pci=laptop(r77=0x09)), only="typef.m14_b2")
-        self.assertIn("77h=09h, Type F off for DMA 1",
-                      run.text("typef.m14_b2"))
-        self.assertIn("as a comparison", run.asked[0][1])
-        run = Run(ChipCard(), only="typef.m14_b2")
+        run = Run(ChipCard(pci=laptop(r76=0x0C, r77=0x0C)),
+                  only="typef.found,typef.off.r1_d_b2,typef.on.r1_d_b2,"
+                  "typef.on.p2_s_t0")
+        self.assertEqual(run.results["typef.found"], [(
+            "INFO", "76h=0Ch 77h=0Ch, neither names DMA 1; 76h=0Ch 77h=0Ch, "
+            "neither names DMA 5")])
+        self.assertEqual(run.results["typef.off.r1_d_b2"][0][0], "PASS")
+        for cid in ("typef.on.r1_d_b2", "typef.on.p2_s_t0"):
+            self.assertEqual(run.results[cid][0][0], "SKIP", cid)
+            self.assertIn("start straight in DOS", run.text(cid))
+        self.assertEqual(run.card.pci.writes(), [])
+
+    def test_type_f_off_or_none(self):
+        """Type F off at the start comes back off; without a PIIX4 the off
+        cases run and the on cases skip"""
+        from pcicfg import laptop
+        run = Run(ChipCard(pci=laptop(r77=0x09)), only="typef.on.r1_d_b2")
+        self.assertIn("77h=89h, Type F on for DMA 1",
+                      run.text("typef.on.r1_d_b2"))
+        self.assertEqual(run.card.pci.cfg(7, 0x77), 0x09)
+        run = Run(ChipCard(), only="typef.off.r1_d_b2,typef.on.r1_d_b2")
+        self.assertEqual(run.results["typef.off.r1_d_b2"][0][0], "PASS")
         self.assertIn("no Intel PIIX4 on PCI bus 0",
-                      run.text("typef.m14_b2"))
-        self.assertEqual(run.results["typef.m14_b2"][0][0], "PASS")
+                      run.text("typef.off.r1_d_b2"))
+        self.assertEqual(run.results["typef.on.r1_d_b2"], [(
+            "SKIP", "no Intel PIIX4 on PCI bus 0")])
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
@@ -1297,33 +1389,37 @@ class ExeTest(unittest.TestCase):
         self.assertEqual(snapshot(card), before)
 
     def test_typef_resumed(self):
-        """/C:typef /K after a run that stopped in typef.m14_b1: the old
+        """/C:typef /K after a run that stopped in typef.on.r1_d_b1: the old
         report kept, that case failed, the cases after it run and added,
-        and without a START left /K runs them all"""
+        and without a START left /K runs them all, setting Type F off and on
+        and putting it back"""
         from pcicfg import laptop
-        old = ("essprobe 1.9: the ES1869 itself, without a front\r\n"
-               "typef.m14_b0         spec  dmd b9=0\r\n"
-               "typef.m14_b0         START 77h=89h, Type F on for DMA 1\r\n"
-               "typef.m14_b0         PASS  65536 bytes in\r\n"
-               "typef.m14_b1         spec  dmd b9=1\r\n"
-               "typef.m14_b1         START 77h=89h, Type F on for DMA 1\r\n")
+        old = ("essprobe 2.3: the ES1869 itself, without a front\r\n"
+               "typef.on.r1_d_b0     spec  tf=on rec dmd b9=0\r\n"
+               "typef.on.r1_d_b0     START 77h=89h, Type F on for DMA 1\r\n"
+               "typef.on.r1_d_b0     PASS  65536 bytes in\r\n"
+               "typef.on.r1_d_b1     spec  tf=on rec dmd b9=1\r\n"
+               "typef.on.r1_d_b1     START 77h=89h, Type F on for DMA 1\r\n")
+        hung = TYPEF.index("typef.on.r1_d_b1")
         card = ChipCard(pci=laptop())
         d, code = self.dos(card, "/A /T /C:typef /K", keys="\r",
                            files={"ESSPROBE.TXT": old.encode()})
         self.assertEqual(code, 6, d.output)         # X_FAILED
-        self.assertIn("the last run stopped in typef.m14_b1", d.output)
+        self.assertIn("the last run stopped in typef.on.r1_d_b1", d.output)
         lines = self.report(d)
         self.assertEqual(lines[:6], old.split("\r\n")[:6])
         res = results(lines[6:])
-        self.assertEqual(sorted(res), sorted(TYPEF[4:]))
-        self.assertEqual(res["typef.m14_b1"][0][0], "FAIL")
-        for cid in TYPEF[5:]:
+        self.assertEqual(sorted(res), sorted(TYPEF[hung:]))
+        self.assertEqual(res["typef.on.r1_d_b1"][0][0], "FAIL")
+        for cid in TYPEF[hung + 1:]:
             self.assertEqual(res[cid][0][0], "PASS", cid)
-        self.assertEqual(card.pci.writes(), [])
-        d, code = self.dos(ChipCard(pci=laptop()), "/A /T /C:typef /K",
-                           keys="\r")
+        self.assertEqual(card.pci.writes(), [])     # on as the BIOS left it
+        card = ChipCard(pci=laptop())
+        d, code = self.dos(card, "/A /T /C:typef /K", keys="\r")
         self.assertEqual(code, 0, d.output)
         self.assertEqual(sorted(results(self.report(d))), sorted(TYPEF))
+        self.assertEqual([(r, v) for _d, r, v in card.pci.writes()], [
+            (0x77, 0x09), (0x76, 0x0D), (0x77, 0x89), (0x76, 0x8D)])
 
     def test_under_emm386(self):
         """/A /T under EMM386: V86 mode, EMMQXXX0's version, the window on

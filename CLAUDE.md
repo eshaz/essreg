@@ -23,10 +23,10 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   tones and DTMF markers of the recorded runs), `dosplat` (the DOS programs'
   clock, interrupt, report and crash-safe files) and `piix4` (the Intel
   PIIX4's Type F DMA registers, read for the machine lines of essprobe and
-  sb16test, and changed by `essreg tf` only in the register that names the
-  card's channel). `src/essp0.asm` is essprobe's window on the 8237 under
-  EMM386, a port trap's handler, which `tools/build_essp0.py` turns into
-  `src/essp0.h`.
+  sb16test, and changed by `essreg tf` and essprobe's typef group only in
+  the register that names the card's channel). `src/essp0.asm` is essprobe's
+  window on the 8237 under EMM386, a port trap's handler, which
+  `tools/build_essp0.py` turns into `src/essp0.h`.
 * `src/win/` holds `essctl.exe`, the 16-bit Windows control panel, and
   `ess3dw.c`, the Windows side of `ess3d.exe`, which sets the 3-D effect
   from the command line for keys. `ess3dtr.c` is ess3d's tray icon and
@@ -77,15 +77,16 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   NT 4.0, Windows 95 and OS/2 in `driver/es1869f/`, and `build/` the
   committed binaries, with `ESSCHECK.BAT`, which runs the checks of a
   machine in one go and asks nothing (essprobe, esssb16 and sb16test, the
-  games only with `G`, then Windows with esswchk). `third_party/hdpmi32i/`
-  holds `HDPMI32i.EXE` as HX released it but for the fix of
-  `tools/hdpmifix.py` (its emulation of STI before IRETD), for esssb16's
-  protected-mode games, with its origin, the fix and the hashes in its
-  README. `third_party/genmidi/` holds Freedoom's `GENMIDI.lmp`, the OPL3
-  device's instruments, with its origin, hashes and license in its README,
-  and `third_party/windows_midi/` the MIDI files of Windows 3.0, 98 and XP
-  that the MIDI suite plays, with their arrangements and hashes in its
-  README.
+  games only with `G`, then Windows with esswchk), and `TYPEF.BAT`, every
+  DMA mode with the PIIX4's Type F off and on (essprobe's typef group).
+  `third_party/hdpmi32i/` holds `HDPMI32i.EXE` as HX released it but for the
+  fix of `tools/hdpmifix.py` (its emulation of STI before IRETD), for
+  esssb16's protected-mode games, with its origin, the fix and the hashes in
+  its README. `third_party/genmidi/` holds Freedoom's `GENMIDI.lmp`, the
+  OPL3 device's instruments, with its origin, hashes and license in its
+  README, and `third_party/windows_midi/` the MIDI files of Windows 3.0, 98
+  and XP that the MIDI suite plays, with their arrangements and hashes in
+  its README.
 * `src/esssb16.asm` is `esssb16.com`, the DOS TSR that answers games as a
   Sound Blaster 16 and plays their sound on Audio 1, through the port traps
   of EMM386, QPI (QEMM, JEMM with QPIEMU) and HDPMI32i. It is the VxD's
@@ -333,9 +334,12 @@ tools/wineshot.sh run ess3d.exe /sim tray
   `tools/essprec.py` measures, and runs in `tests/test_essprobe.py`. A case
   that can stop the machine goes in an opt-in group (`ESP_G_OPTIN`, as
   typef), which runs only when named and asks first, and writes its `START`
-  line before the risk, so that `/K` can go on after it; it only reads the
-  PCI bridge (`esp_hal.bridge`). It is built in the medium model, with its
-  own objects of the shared modules (`essprobe.mk1`).
+  line before the risk, so that `/K` can go on after it. Of the PCI bridge,
+  typef changes only Type F of the register that names its case's channel
+  (`esp_hal.bridge_set`, `piix4.c`'s rule), with the old setting on the
+  restore list (`ESP_K_TYPEF`) first; `TYPEF.BAT` runs the group with `/K`,
+  so that a run after a power cycle goes on. It is built in the medium
+  model, with its own objects of the shared modules (`essprobe.mk1`).
 * **Committed binaries.** After changing their sources, rebuild
   `build/ESFM.DRV` (with `build/ESFMOPL3.DRV`), `build/ES1869.VXD`,
   `build/ES1869.DRV` or `build/esssb16.com`, and copy the changed programs

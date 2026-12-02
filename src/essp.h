@@ -4,13 +4,13 @@
  * controllers behind the memory manager, what the engines do to the rest
  * of the machine, a game's refills behind the DMA, the MPU-401, what the
  * drivers' fixes rest on (torn count readings, the clocks, the FM's sides
- * and rate, the ADC's top rate), and recordings under the PIIX4's Type F
- * DMA timing, which only run when asked for by name (typef, which can
- * stop the machine). Each case is a line
- * of a table, a spec of keys over its group's base case, so that a line
- * names one combination. The report gives each case's measurements and,
- * in a recorded run, when its DTMF marker and its sound played, which
- * tools/essprec.py measures in the recording (docs/ESSPROBE.md).
+ * and rate, the ADC's top rate), and every DMA mode with the PIIX4's Type
+ * F DMA timing off and on, which only runs when asked for by name (typef,
+ * which can stop the machine). Each case is a line of a table, a spec of
+ * keys over its group's base case, so that a line names one combination.
+ * The report gives each case's measurements and, in a recorded run, when
+ * its DTMF marker and its sound played, which tools/essprec.py measures
+ * in the recording (docs/ESSPROBE.md).
  *
  * Notes:
  *
@@ -32,7 +32,7 @@
 
 #include "esstypes.h"
 
-#define ESP_VERSION "2.2"
+#define ESP_VERSION "2.3"
 
 // esp_run's options
 #define ESP_O_RECORD 0x0001 // a recorded run: the level tone, then markers
@@ -70,6 +70,7 @@
 #define ESP_K_PNP 'P'    // a register of the audio device (PnP LDN 1)
 #define ESP_K_CONFIG 'C' // a port of the configuration device (offset)
 #define ESP_K_DAC 'V'    // a VGA DAC entry: index, then red, green, blue
+#define ESP_K_TYPEF 'F'  // the PIIX4's Type F for a channel: channel, 1 on
 #define ESP_KEEP 1024    // the list's bytes at most
 
 // a window entry: in (its value comes back) or out
@@ -107,6 +108,10 @@ struct esp_hal {
   // an Intel PIIX4's MBDMA registers, 76h and 77h, into r: its device on
   // PCI bus 0, or -1 without one (piix4.h); NULL without PCI
   int (*bridge)(u8 *r);
+  // Type F on or off for channel ch, through the register that names it
+  // only (piix4_typef): 1 written, 0 already so, -1 without a PIIX4 or a
+  // register that names ch; the registers read back into r. NULL: none
+  int (*bridge_set)(u8 ch, u8 on, u8 *r);
 };
 
 struct esp_card {

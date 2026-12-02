@@ -141,22 +141,33 @@ such as `t2=0` for Audio 2's single transfers.
   side, the sides ESFM.DRV's TrueSides gives a panned channel. And Audio 2's
   tone recorded at 52,920 Hz (A1h F1h) through record source 7
   (`meas.adc52`): 30 dB over the rest, at the ADC's top clean rate. Each
-  recording starts as `typef.m54_b2` does, after its `START` line. Version
-  2.0 adds the group.
-* **typef**: recordings under the Intel PIIX4's Type F DMA timing, which
-  stopped the laptop under Linux
-  ([ESS_EXTENDED.md](ESS_EXTENDED.md#type-f-dma-on-the-piix4)). Audio 1
-  records 16-bit stereo at 44100 Hz into its buffer, started as ES1869.DRV
-  starts a recording, with the 8237 in single mode, as sb16test's 8-bit
-  record cases and Linux under Type F record (`typef.m54_b2`, then B9h 0 and
-  1), in demand mode, as ESS's drivers and `esssb16` record (`typef.m14_b0`
-  to `typef.m14_b2`), and with the channel masked at the start for 1 ms or,
-  as Linux had it, for 1.5 s (`typef.m14_hold1`, `typef.m14_linux`), the
-  safest first. Each case reports the bytes that came in, the rate the count
-  moved at, how much of the buffer was written, the guard bytes around it,
-  and the bridge's register. The group runs only when named, never in a
-  whole run or in `ESSCHECK.BAT`, and asks first. Version 1.9 adds the
-  group.
+  recording starts as `typef.off.r1_s_b2` does, after its `START` line.
+  Version 2.0 adds the group.
+* **typef**: every DMA mode with the Intel PIIX4's Type F DMA timing off and
+  then on, since under Linux a recording with it on stopped the laptop
+  ([ESS_EXTENDED.md](ESS_EXTENDED.md#type-f-dma-on-the-piix4)), and whether
+  that holds under DOS has gone back and forth. `typef.found` gives the
+  bridge's registers as the BIOS, or the run before, left them. Then each
+  transfer runs with Type F off (`typef.off.*`) and again with it on
+  (`typef.on.*`) for the channel it uses, 16-bit stereo at 44100 Hz: Audio
+  1's playback on its channel (`p1`), Audio 2's on its own, whose 16-bit
+  channel takes words (`p2`), and Audio 1's recording, started as ES1869.DRV
+  starts one (`r1`); with the 8237 in single, demand or block mode (`s`,
+  `d`, `k`) and the chip's request size, B9h for Audio 1 (`b0` to `b2`) or
+  78h bits 7:6 for Audio 2 (`t0` to `t3`); and a recording with the channel
+  masked at the start for 1 ms or, as Linux had it, for 1.5 s (`r1_d_hold1`,
+  `r1_d_linux`). The safest come first: playback, then the recordings in
+  single mode, demand mode, and block mode, which no driver uses, last. A
+  case sets Type F through the register that names its channel only, as
+  `essreg tf` does, puts the old setting on the restore list first, and the
+  run puts it back at its end. Where no register names the channel, as after
+  Windows, the off cases run and the on cases skip. Each case reports the
+  rate the count moved at and the interrupts, and a recording also the bytes
+  that came in, how much of the buffer was written and the guard bytes
+  around it, with the register's setting. The group runs only when named,
+  never in a whole run or in `ESSCHECK.BAT`, and asks first. Version 1.9
+  adds the group, and version 2.3 the playback, the modes and the switching
+  of Type F.
 
 Every case uses the DMA channels that the card is configured for, Audio 1's
 (PnP 74h) and Audio 2's (75h), since other devices may own the others. An h1
@@ -196,9 +207,10 @@ restart`, and so does the screen. `/N` runs without the window.
   mode with the note off and every operator silent.
 * The typef cases can stop the machine until a power cycle. They run only
   when named, ask before the first, and write each case's `START` line to
-  the disk before its recording starts, so that the report's last line names
-  the case that stopped the machine. They only read the bridge;
-  `essreg tf=0` changes it.
+  the disk before its transfer starts, so that the report's last line names
+  the case that stopped the machine. They change only bit 7 of the bridge's
+  register that names the transfer's channel, and the restore list puts it
+  back, after a stop too, at the next run.
 
 ## Running it
 
@@ -224,7 +236,7 @@ The options:
 * `/A`: the cases without a sound only.
 * `/C:names`: only the cases whose names start so, groups or cases,
   comma-separated: `/C:h1,a2.wide`. The typef cases run only by a name at
-  least as long as the group's, such as `/C:typef` or `/C:typef.m14`.
+  least as long as the group's, such as `/C:typef` or `/C:typef.on.r1`.
 * `/N`: no window on the 8237 under EMM386.
 * `/K`: after a run that stopped the machine, the case whose `START` line
   has no result after it fails, and the cases after it run, added to the
@@ -237,18 +249,19 @@ report's file, and 6 when cases failed.
 
 ### The typef group
 
-1. Start the machine straight to DOS with nothing unsaved, and take
-   SMARTDRV's write-behind off (`SMARTDRV /X`), so that each line reaches
-   the disk.
-2. Run `essreg tf`: it shows whether Type F is on for Audio 1's channel.
-3. Run `ESSPROBE /C:typef /O:TYPEF.TXT`, and press Enter at the question.
+1. Copy `TYPEF.BAT` with the programs to `C:\ESS`, or the folder `ESSDIR`
+   names.
+2. Start the machine straight in DOS, *Command prompt only* at Windows 98's
+   boot menu, with nothing unsaved, so that the BIOS names the card's
+   channels in the bridge.
+3. Run `TYPEF`, and press Enter at the question. It takes SMARTDRV's
+   write-behind off, so that each line reaches the disk, and runs
+   `ESSPROBE /C:typef /K /O:TYPEF.TXT`.
 4. If the machine stops, power it off and on, let ScanDisk check the disk,
-   and run `ESSPROBE /C:typef /K /O:TYPEF.TXT`. Repeat until the report ends
-   with its summary line.
-5. For a comparison, run `essreg tf=0`, then
-   `ESSPROBE /C:typef /O:TYPEF0.TXT`. Type F stays off until `essreg tf=1`
-   or the next boot.
-6. Send the reports back.
+   start in DOS again and run `TYPEF` again: the case that stopped it fails,
+   and the cases after it run. Repeat until the report ends with its summary
+   line.
+5. Send `TYPEF.TXT` back.
 
 ## A recorded run
 

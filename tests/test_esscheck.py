@@ -27,7 +27,7 @@ NT_ONLY = (r"\bSETLOCAL\b", r"\bENDLOCAL\b", r"\bPUSHD\b", r"\bPOPD\b",
            r"\bFOR\s+/[FDRL]\b", r"\bEXIT\s+/B\b", r"\bGOTO\s+:EOF\b",
            r"&&", r"\|\|", r"\(\s*$", r"^\s*\)", r"!\w+!")
 # what each program takes, as its own parser does
-OPTIONS = {"ESSPROBE": re.compile(r"^(/(R|L|S|A|N|T|C:[\w.,]+|O:\S+)|"
+OPTIONS = {"ESSPROBE": re.compile(r"^(/(R|L|S|A|N|T|K|C:[\w.,]+|O:\S+)|"
                                   r"%RC%)$"),
            "SB16TEST": re.compile(r"^/(A|L|Q|R|T|H:[0-7]|O:\S+)$"),
            "ESSSB16": re.compile(r"^(/H[0567]|%H%)$"),
@@ -59,6 +59,7 @@ class BatchChecks:
 
     bat = BAT
     programs = set()
+    returns = True                  # it has subroutines (GOTO %RET%)
 
     def test_lines(self):
         """CR LF throughout, ASCII, within the 127 characters of a line"""
@@ -94,7 +95,8 @@ class BatchChecks:
             m = re.match(r"SET RET=(\w+)$", c, re.I)
             if m:
                 targets.add(m.group(1).upper())
-        self.assertIn("%RET%", targets)
+        if self.returns:
+            self.assertIn("%RET%", targets)
         targets.discard("%RET%")
         self.assertLessEqual(targets, set(labels))
 
@@ -141,6 +143,27 @@ class BatchChecks:
         for s in text.split("\r\n"):
             if s.strip().upper().startswith("REM"):
                 self.assertIsNone(re.search(r"[<>|]", s), s)
+
+
+class TypefBatchTest(BatchChecks, unittest.TestCase):
+    """TYPEF.BAT, the typef group from a DOS started straight from the
+    boot menu: every case of the group, /K so that a run after a power
+    cycle goes on after the case that stopped the machine, and SMARTDRV's
+    write-behind off first"""
+
+    bat = os.path.join(ROOT, "build", "TYPEF.BAT")
+    programs = {"ESSPROBE"}
+    returns = False
+
+    def test_the_run(self):
+        cmds = commands(self.bat)
+        probe = [c for c in cmds if c.startswith("%ESSDIR%\\ESSPROBE")]
+        self.assertEqual(probe, ["%ESSDIR%\\ESSPROBE /C:typef /K "
+                                 "/O:%ESSDIR%\\TYPEF.TXT"])
+        smart = cmds.index("IF EXIST C:\\WINDOWS\\SMARTDRV.EXE "
+                           "C:\\WINDOWS\\SMARTDRV.EXE /X")
+        self.assertLess(smart, cmds.index(probe[0]))
+        self.assertIn("typef.found", case_names())
 
 
 class BatchTest(BatchChecks, unittest.TestCase):

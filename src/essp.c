@@ -81,6 +81,7 @@ static u32 rec_t0; // the clock as the start marker began
 // the 8237's modes, the channel's bits 1:0 clear
 #define DMA_SINGLE 0x40
 #define DMA_DEMAND 0x00
+#define DMA_BLOCK 0x80
 #define DMA_AUTO 0x10
 #define DMA_READ 0x08  // from memory: playback
 #define DMA_WRITE 0x04 // into memory
@@ -372,6 +373,12 @@ static void restore_all(void) {
       break;
     case ESP_K_DAC:
       dac_put(e[1], e + 2);
+      break;
+    case ESP_K_TYPEF:
+      if (H->bridge_set != NULL) {
+        u8 r[2];
+        H->bridge_set(e[1], e[2], r);
+      }
       break;
     }
   }
@@ -758,7 +765,7 @@ enum {
   RUN_MIRROR,  // the same through a channel carried over, as esssb16 does
   RUN_MASK,    // when a program's mask and unmask reach the 8237's mask
   RUN_PACE,    // the same with esssb16's pace on the game's channel
-  RUN_TYPEF,   // a recording under the PIIX4's Type F timing
+  RUN_TYPEF,   // a transfer with the PIIX4's Type F timing off or on
   RUN_MPU,     // the MPU-401 (k: what of it)
   RUN_MEAS     // what the drivers' fixes rest on (k: what of it)
 };
@@ -779,6 +786,7 @@ struct pc {
   u8 once;          // normal mode: one block
   u8 b9;            // B9h
   u8 dmd;           // the channels in demand mode: 1 Audio 1's, 2 Audio 2's
+  u8 blk;           // and in block mode
   u8 t2;            // 78h bits 7:6
   u8 wide;          // 78h bit 5
   u8 packed;        // a 16-bit channel's buffer as a game's words
@@ -803,6 +811,8 @@ struct pc {
   u8 pv;            // the pace: 0 as esssb16's, 1 with 74h-76h, 2 with Audio 1
   u16 ms;           // how long it plays
   u16 masked;       // typef: the channel unmasked this many ms after B8h
+  u8 tf;            // typef: Type F as found (0), off (1) or on (2)
+  u8 rec;           // typef: Audio 1 records
   u8 side;          // 0, 'l' or 'r'
   u16 hz1, hz2;     // the tones, 0 for none
   u8 wrong;         // the channel programmed the wrong way round
@@ -1051,7 +1061,7 @@ static const struct ecase cases[] = {
     // PIT (clk768); the music DAC's rate and the FM's sides, recorded on
     // Audio 1 through mixer 7Fh bit 4 (fmrate, fm4 for register 6 bit 4,
     // fm5 for bit 5); and the ADC at its top rate through record source 7
-    // (adc52). Audio 1 records as typef.m54_b2 does, a START line first
+    // (adc52). Audio 1 records as typef.off.r1_s_b2 does, a START line first
     {"meas.torn1", "k=1 e=1 S", "-"},
     {"meas.torn2", "k=1 e=2", "-"},
     {"meas.agree1", "k=2 e=1 S", "-"},
@@ -1061,21 +1071,54 @@ static const struct ecase cases[] = {
     {"meas.fm4", "k=5 ms=1000 S", "right"},
     {"meas.fm5", "k=6 ms=1000", "left"},
     {"meas.adc52", "k=7 e=3 r1=52920 clk=hi v2=204 S", "tone"},
-    // Audio 1 records 16-bit stereo at 44100 Hz under the PIIX4's Type F
-    // timing, which stopped the Armada under Linux: only when named
-    // (/C:typef), the safest first. m54 is the 8237 in single mode, as
-    // sb16test's 8-bit cases and Linux under Type F record, and m14 in
-    // demand mode, as ESS's drivers and esssb16 record; b the B9h. hold1 and
-    // linux start with the channel masked, for 1 ms or for 1.5 s as Linux's
-    // driver did
-    {"typef.m54_b2", "", "-"},
-    {"typef.m54_b0", "b9=0", "-"},
-    {"typef.m54_b1", "b9=1", "-"},
-    {"typef.m14_b0", "dmd b9=0", "-"},
-    {"typef.m14_b1", "dmd b9=1", "-"},
-    {"typef.m14_b2", "dmd", "-"},
-    {"typef.m14_hold1", "dmd masked=1", "-"},
-    {"typef.m14_linux", "dmd masked=1500", "-"},
+    // every DMA mode with the PIIX4's Type F off, then on, for the
+    // channel the transfer uses: only when named (/C:typef), the safest
+    // first, a START line on the disk before each. found is the bridge as
+    // the BIOS or the run before left it. p1 is Audio 1's playback, p2
+    // Audio 2's (its 16-bit channel takes words), r1 Audio 1's recording,
+    // 16-bit stereo at 44100 Hz; s, d and k the 8237 in single, demand and
+    // block mode; b B9h and t 78h bits 7:6, the chip's request size; hold1
+    // and linux start a recording with the channel masked, for 1 ms or for
+    // 1.5 s as Linux's driver did
+    {"typef.found", "k=1", "-"},
+    {"typef.off.p1_s_b0", "tf=off b9=0", "-"},
+    {"typef.off.p1_s_b2", "tf=off", "-"},
+    {"typef.off.p1_d_b1", "tf=off dmd b9=1", "-"},
+    {"typef.off.p1_d_b2", "tf=off dmd", "-"},
+    {"typef.off.p2_s_t0", "tf=off e=2 t2=0", "-"},
+    {"typef.off.p2_d_t1", "tf=off e=2 dmd=2 t2=1", "-"},
+    {"typef.off.p2_d_t2", "tf=off e=2 dmd=2", "-"},
+    {"typef.off.p2_d_t3", "tf=off e=2 dmd=2 t2=3", "-"},
+    {"typef.off.r1_s_b0", "tf=off rec b9=0", "-"},
+    {"typef.off.r1_s_b1", "tf=off rec b9=1", "-"},
+    {"typef.off.r1_s_b2", "tf=off rec", "-"},
+    {"typef.off.r1_d_b0", "tf=off rec dmd b9=0", "-"},
+    {"typef.off.r1_d_b1", "tf=off rec dmd b9=1", "-"},
+    {"typef.off.r1_d_b2", "tf=off rec dmd", "-"},
+    {"typef.off.r1_d_hold1", "tf=off rec dmd masked=1", "-"},
+    {"typef.off.r1_d_linux", "tf=off rec dmd masked=1500", "-"},
+    {"typef.off.p1_k_b2", "tf=off blk", "-"},
+    {"typef.off.p2_k_t2", "tf=off e=2 blk=2", "-"},
+    {"typef.off.r1_k_b2", "tf=off rec blk", "-"},
+    {"typef.on.p1_s_b0", "tf=on b9=0", "-"},
+    {"typef.on.p1_s_b2", "tf=on", "-"},
+    {"typef.on.p1_d_b1", "tf=on dmd b9=1", "-"},
+    {"typef.on.p1_d_b2", "tf=on dmd", "-"},
+    {"typef.on.p2_s_t0", "tf=on e=2 t2=0", "-"},
+    {"typef.on.p2_d_t1", "tf=on e=2 dmd=2 t2=1", "-"},
+    {"typef.on.p2_d_t2", "tf=on e=2 dmd=2", "-"},
+    {"typef.on.p2_d_t3", "tf=on e=2 dmd=2 t2=3", "-"},
+    {"typef.on.r1_s_b0", "tf=on rec b9=0", "-"},
+    {"typef.on.r1_s_b1", "tf=on rec b9=1", "-"},
+    {"typef.on.r1_s_b2", "tf=on rec", "-"},
+    {"typef.on.r1_d_b0", "tf=on rec dmd b9=0", "-"},
+    {"typef.on.r1_d_b1", "tf=on rec dmd b9=1", "-"},
+    {"typef.on.r1_d_b2", "tf=on rec dmd", "-"},
+    {"typef.on.r1_d_hold1", "tf=on rec dmd masked=1", "-"},
+    {"typef.on.r1_d_linux", "tf=on rec dmd masked=1500", "-"},
+    {"typef.on.p1_k_b2", "tf=on blk", "-"},
+    {"typef.on.p2_k_t2", "tf=on e=2 blk=2", "-"},
+    {"typef.on.r1_k_b2", "tf=on rec blk", "-"},
 };
 
 u16 esp_cases(void) { return (u16)ESS_ARRAY_SIZE(cases); }
@@ -1192,6 +1235,8 @@ static int spec_key(struct pc *p, const char *k, const char *v) {
     p->b9 = (u8)(n & 3);
   else if (IS("dmd"))
     p->dmd = (u8)(n & 3);
+  else if (IS("blk"))
+    p->blk = (u8)(n & 3);
   else if (IS("t2"))
     p->t2 = (u8)(n & 3);
   else if (IS("wide"))
@@ -1276,6 +1321,10 @@ static int spec_key(struct pc *p, const char *k, const char *v) {
     p->wrong = 1;
   else if (IS("masked"))
     p->masked = (u16)n;
+  else if (IS("tf") && v != NULL && (!strcmp(v, "off") || !strcmp(v, "on")))
+    p->tf = (u8)(!strcmp(v, "off") ? 1 : 2);
+  else if (IS("rec"))
+    p->rec = 1;
   else
     return 0;
 #undef IS
@@ -1409,11 +1458,18 @@ static void fill_tone(struct eng *e, u16 hz, u8 side, long amp) {
       e->ch >= 4 ? (u16)(e->spread ? e->sbytes : e->sbytes / 2) : e->sbytes;
 }
 
+// the 8237's transfer mode for engine bit (1 Audio 1, 2 Audio 2): block,
+// demand or single
+static u8 xfer_mode(const struct pc *p, u8 bit) {
+  return (u8)((p->blk & bit)   ? DMA_BLOCK
+              : (p->dmd & bit) ? DMA_DEMAND
+                               : DMA_SINGLE);
+}
+
 // the channel of an engine: auto-initialized, from memory, or into the
 // scratch area the wrong way round
 static void eng_dma(const struct pc *p, struct eng *e, int unmask) {
-  u8 mode = (u8)((p->dmd & (e == &en[0] ? 1 : 2) ? DMA_DEMAND : DMA_SINGLE) |
-                 DMA_AUTO);
+  u8 mode = (u8)(xfer_mode(p, (u8)(e == &en[0] ? 1 : 2)) | DMA_AUTO);
   u32 bytes = e->ch >= 4 ? (u32)e->units * 2 : e->units;
 
   if (p->wrong) {
@@ -2900,13 +2956,13 @@ static void run_stream(const struct ecase *c, const struct pc *p) {
   sound_line(c->id, syms, tm, parts, np, c->expect);
 }
 
-// --- recordings under the PIIX4's Type F timing ------------------------------
+// --- the DMA modes with the PIIX4's Type F timing off and on --------------
 
 #define TF_FILL 0xA5 // what the recording's buffer holds before it
 
-// Type F for Audio 1's channel as the bridge has it, its register into q:
-// 1 on, 0 off, -1 without a PIIX4 or a register that names the channel
-static int typef_of(char *q) {
+// Type F for channel ch as the bridge has it, its register into q: 1 on, 0
+// off, -1 without a PIIX4 or a register that names the channel
+static int typef_of(u8 ch, char *q) {
   u8 r[2];
   int i;
 
@@ -2915,35 +2971,64 @@ static int typef_of(char *q) {
     return -1;
   }
   for (i = 0; i < 2; i++)
-    if ((r[i] & PIIX4_CH) == dma1) {
+    if ((r[i] & PIIX4_CH) == ch) {
       sprintf(q, "%02Xh=%02Xh, Type F %s for DMA %u", PIIX4_REG + i, r[i],
-              (r[i] & PIIX4_TYPEF) ? "on" : "off", dma1);
+              (r[i] & PIIX4_TYPEF) ? "on" : "off", ch);
       return (r[i] & PIIX4_TYPEF) != 0;
     }
-  sprintf(q, "76h=%02Xh 77h=%02Xh, neither names DMA %u", r[0], r[1], dma1);
+  sprintf(q, "76h=%02Xh 77h=%02Xh, neither names DMA %u", r[0], r[1], ch);
   return -1;
+}
+
+// Type F off (tf 1) or on (2) for channel ch, through the register that
+// names it only, the old setting on the restore list first; its state into
+// q. A channel that no register names, as after Windows, whose way to
+// MS-DOS mode clears both, or a machine without a PIIX4, has it off. 0
+// with the reason in q where it can't be set
+static int typef_set(u8 tf, u8 ch, char *q) {
+  u8 r[2], old;
+  int now = typef_of(ch, q);
+
+  if (!tf || (now < 0 && tf == 1))
+    return 1;
+  if (now < 0) {
+    if (strstr(q, "neither") != NULL)
+      strcat(q, ": start straight in DOS, where the BIOS names the "
+                "card's channels");
+    return 0;
+  }
+  if (H->bridge_set == NULL) {
+    strcpy(q, "the bridge can't be written here");
+    return 0;
+  }
+  old = (u8)now;
+  keep_add(ESP_K_TYPEF, ch, &old, 1);
+  if (H->bridge_set(ch, (u8)(tf == 2), r) < 0 || typef_of(ch, q) != tf - 1) {
+    strcat(q, ": not set");
+    return 0;
+  }
+  return 1;
 }
 
 // before the first typef case: the person goes on (Enter) or stops (Esc)
 static int typef_ask(void) {
-  static char tf[48], q[260];
+  static char t1[48], t2[48], q[400];
 
-  if (typef_of(tf) > 0)
-    sprintf(q,
-            "%s. Under Linux a recording with Type F on stopped the "
-            "machine until a power cycle. Have nothing unsaved and no "
-            "SMARTDRV write-behind; after a stop, run again with /K. "
-            "Enter: go on",
-            tf);
-  else
-    sprintf(q, "%s: the cases record as a comparison. Enter: go on", tf);
+  typef_of(dma1, t1);
+  typef_of(dma2, t2);
+  sprintf(q,
+          "%s; %s. Every DMA mode runs with Type F off, then on. Under "
+          "Linux a recording with Type F on stopped the machine until a "
+          "power cycle: have nothing unsaved and no SMARTDRV write-behind, "
+          "and after a stop run TYPEF again. Enter: go on",
+          t1, t2);
   return H->ask("typef", q, "\r") != 0;
 }
 
 // Audio 1 set to record into its buffer as ES1869.DRV starts a recording
 // (6:28A4), not going yet: A1h and A2h, the FIFO emptied, B9h, A4h and
 // A5h, A8h, B1h and B2h, B7h once, and its channel in write mode, masked
-// unless unmask; the buffer filled with TF_FILL and the guards set first
+// unless unmask; the buffer filled with TF_FILL first, in guards
 static void rec_program(const struct pc *p, struct eng *e, int unmask) {
   static u8 buf[256];
   u16 i, n;
@@ -2974,27 +3059,74 @@ static void rec_program(const struct pc *p, struct eng *e, int unmask) {
   reg_w(0xB2, (u8)((r < 0 ? 0 : r) | 0x50));
   reg_w(0xB7,
         (u8)(((e->fmt & FST) ? 0x98 : 0x90) + ((e->fmt & F16) ? 0x24 : 0)));
-  dma_set(dma1, e->addr, e->units,
-          (u8)(((p->dmd & 1) ? DMA_DEMAND : DMA_SINGLE) | DMA_AUTO | DMA_WRITE),
+  dma_set(dma1, e->addr, e->units, (u8)(xfer_mode(p, 1) | DMA_AUTO | DMA_WRITE),
           unmask);
 }
 
-// typef: Audio 1 records into its buffer as ES1869.DRV starts a recording
-// (rec_program), then B8h = 0Fh with the channel unmasked before it, or,
-// with masked=, that many ms after it, as Linux's driver did. The START
-// line reaches the disk before the start: a report that ends with one
-// names the case that stopped the machine (/K)
-static void run_typef(const struct ecase *c, const struct pc *p) {
+// a recording's part of the line: the bytes that came, the rate, how much
+// of the buffer it wrote and the guards; 0 when it failed
+static int typef_rec_text(char *q, struct eng *e) {
   static u8 buf[256];
-  static char tf[48], line[200];
-  struct eng *e = &en[0];
-  u32 t0, ms = p->ms, hold = p->masked, first;
+  u32 first;
   u16 i, j, n, wrote = 0, bad;
-  int ok;
   double got;
 
-  if (dma1 >= 4) {
+  for (i = 0; i < e->sbytes; i = (u16)(i + n)) {
+    n = (u16)(e->sbytes - i);
+    if (n > (u16)sizeof(buf))
+      n = (u16)sizeof(buf);
+    H->peek(e->addr + i, buf, n);
+    for (j = 0; j < n; j++)
+      if (buf[j] != TF_FILL)
+        wrote++;
+  }
+  bad = guards_check(&first);
+  got = eng_rate(e);
+  sprintf(q,
+          "%lu bytes in, %.0f Hz measured, %.0f set, %u irq%s; %u of "
+          "the buffer's %u bytes written",
+          (unsigned long)e->moved, got, e->rate, n1, n1 == 1 ? "" : "s", wrote,
+          e->sbytes);
+  if (bad)
+    sprintf(q + strlen(q),
+            "; %u guard bytes changed, the first at "
+            "%05lXh",
+            bad, (unsigned long)first);
+  return got > 0 && fabs(got - e->rate) <= e->rate * 0.03 && !bad;
+}
+
+// typef: a transfer with the PIIX4's Type F as the case sets it for its
+// channel. A recording (rec) starts as ES1869.DRV starts one
+// (rec_program), then B8h = 0Fh with the channel unmasked before it, or,
+// with masked=, that many ms after it, as Linux's driver did; a playback
+// of Audio 1 or Audio 2 plays a tone as the play cases do, in the 8237's
+// mode and with B9h or 78h's request size as the spec says. The START line
+// reaches the disk before the transfer: a report that ends with one names
+// the case that stopped the machine (/K). k=1 only reports the bridge as
+// found, before any case changed it
+static void run_typef(const struct ecase *c, const struct pc *p) {
+  static char tf[160], line[200];
+  struct eng *e = &en[0];
+  u32 t0, ms = p->ms, hold = p->masked;
+  u8 ch = (u8)((p->eng & E2) ? dma2 : dma1);
+  u32 parts[6];
+  int ok;
+
+  if (p->kind == 1) {
+    static char t2[48];
+    typef_of(dma1, tf);
+    typef_of(dma2, t2);
+    res(c->id, R_INFO, "%s; %s", tf, t2);
+    return;
+  }
+  if ((p->eng & E2) && no_a2(c))
+    return;
+  if (p->rec && dma1 >= 4) {
     res(c->id, R_SKIP, "Audio 1 is on the 16-bit channel %u", dma1);
+    return;
+  }
+  if (!typef_set(p->tf, ch, tf)) {
+    res(c->id, R_SKIP, "%s", tf);
     return;
   }
   if (O & ESP_O_TINY) {
@@ -3005,8 +3137,35 @@ static void run_typef(const struct ecase *c, const struct pc *p) {
   chip_reset(3);
   ext_on();
   plan(p);
+  if (!p->rec) { // a tone, as the play cases have it
+    if (en[0].on)
+      fill_tone(&en[0], p->hz1, p->side, p->amp);
+    if (en[1].on)
+      fill_tone(&en[1], p->hz2, p->side, p->amp);
+    set_71(p);
+    ack1 = ack2 = 1;
+    if (en[0].on) {
+      a1_program(p, &en[0]);
+      eng_dma(p, &en[0], 1);
+    }
+    if (en[1].on) {
+      a2_program(p, &en[1]);
+      eng_dma(p, &en[1], 1);
+    }
+    put("%-20s spec  %s", c->id, c->spec);
+    put("%-20s START %s", c->id, tf);
+    eng_run(p, parts);
+    eng_stop();
+    line[0] = 0;
+    ok = 1;
+    if (en[0].on)
+      ok &= eng_text(line, "a1", &en[0], n1, t1a, t1b, p);
+    if (en[1].on)
+      ok &= eng_text(line + strlen(line), "a2", &en[1], n2, t2a, t2b, p);
+    res(c->id, ok ? R_PASS : R_FAIL, "%s; %s", line + 2, tf);
+    return;
+  }
   rec_program(p, e, !hold);
-  typef_of(tf);
   put("%-20s spec  %s", c->id, c->spec);
   put("%-20s START %s", c->id, tf);
   settle = tk(60000UL);
@@ -3025,28 +3184,7 @@ static void run_typef(const struct ecase *c, const struct pc *p) {
       break;
   }
   eng_stop();
-  for (i = 0; i < e->sbytes; i = (u16)(i + n)) {
-    n = (u16)(e->sbytes - i);
-    if (n > (u16)sizeof(buf))
-      n = (u16)sizeof(buf);
-    H->peek(e->addr + i, buf, n);
-    for (j = 0; j < n; j++)
-      if (buf[j] != TF_FILL)
-        wrote++;
-  }
-  bad = guards_check(&first);
-  got = eng_rate(e);
-  ok = got > 0 && fabs(got - e->rate) <= e->rate * 0.03 && !bad;
-  sprintf(line,
-          "%lu bytes in, %.0f Hz measured, %.0f set, %u irq%s; %u of "
-          "the buffer's %u bytes written",
-          (unsigned long)e->moved, got, e->rate, n1, n1 == 1 ? "" : "s", wrote,
-          e->sbytes);
-  if (bad)
-    sprintf(line + strlen(line),
-            "; %u guard bytes changed, the first at "
-            "%05lXh",
-            bad, (unsigned long)first);
+  ok = typef_rec_text(line, e);
   res(c->id, ok ? R_PASS : R_FAIL, "%s; %s", line, tf);
 }
 
@@ -3678,7 +3816,7 @@ static void listen(const struct eng *e, u16 count, double hz, double rate,
 }
 
 // fmrate, fm4, fm5 and adc52: Audio 1 records 16-bit stereo as
-// typef.m54_b2 does, the music DAC's samples through 7Fh bit 4 (bit 0
+// typef.off.r1_s_b2 does, the music DAC's samples through 7Fh bit 4 (bit 0
 // clear, the DAC the FM's) with the FM at 36h CCh and, for fm4 and fm5, a
 // note on the side its register 6 says; for adc52 at 52,920 Hz through
 // record source 7, Audio 2's tone, with B4h at 0 dB and the mixer's other
@@ -3734,7 +3872,7 @@ static void meas_rec(const struct ecase *c, const struct pc *p) {
     old36 = mix_r(0x36);
     mix_w(0x36, 0xCC);
   }
-  typef_of(tf);
+  typef_of(dma1, tf);
   put("%-20s spec  %s", c->id, c->spec);
   put("%-20s START %s", c->id, tf);
   eng_first_counts();

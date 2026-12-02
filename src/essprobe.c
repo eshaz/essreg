@@ -116,6 +116,16 @@ static int dos_bridge(u8 *r) {
   return dev;
 }
 
+// Type F for channel ch through the register that names it only, for the
+// typef cases (piix4_typef): 1 written, 0 already so, -1 without one
+static int dos_bridge_set(u8 ch, u8 on, u8 *r) {
+  u8 dev = piix4_find(&piix4_dos);
+
+  if (dev == PIIX4_NONE)
+    return -1;
+  return piix4_typef(&piix4_dos, dev, ch, on, r);
+}
+
 // /K: the case a report's last run stopped in, its last START line with no
 // result of the same case after it; empty if none
 static void find_hung(const char *name, char *hung) {
@@ -556,7 +566,11 @@ static int restore_old(void) {
       outp(cfg + 1, list[i + 2]);
     } else if (kind == ESP_K_CONFIG && cfg)
       outp(cfg + list[i + 1], list[i + 2]);
-    else if (kind == ESP_K_DAC && i + 5 <= n) {
+    else if (kind == ESP_K_TYPEF) {
+      plat_unlock();
+      dos_bridge_set(list[i + 1], list[i + 2], id);
+      plat_lock();
+    } else if (kind == ESP_K_DAC && i + 5 <= n) {
       outp(0x3C8, list[i + 1]);
       outp(0x3C9, list[i + 2]);
       outp(0x3C9, list[i + 3]);
@@ -746,6 +760,7 @@ int main(int argc, char **argv) {
   hal.esc = dos_esc;
   hal.keep = dos_keep;
   hal.bridge = dos_bridge;
+  hal.bridge_set = dos_bridge_set;
   if (opts & ESP_O_RECORD)
     puts("A recorded run: a tone to set the recorder's level by, then each "
          "case's\nsound after its DTMF marker. Esc stops at any time.");
