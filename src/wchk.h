@@ -222,6 +222,17 @@ void wchk_watch_read(struct wchk_watch *w, u32 t, const struct wchk_count *c);
 // the session with the most messages, the later of two alike; -1 for none
 int wchk_watch_main(const struct wchk_watch *w);
 
+// how far into its song session m's messages came: count_ms, the song's
+// time of its count, or by the program's clock the time of the read that
+// saw its last message, the earlier of the two, since the program's own
+// messages at its stop add to the count
+u32 wchk_watch_reach(const struct wchk_watch *w, int m, u32 count_ms);
+
+// the tracks of a song whose ends, ends[] of tracks, lie WCHK_LATE_MS or
+// less from a stop at reach_ms: "track 4 ends (195.7 s)", "tracks 4 and 6
+// end (195.7 and 195.9 s)", four at most, or "" for none
+void wchk_ends_text(const u32 *ends, int tracks, u32 reach_ms, char *text);
+
 // a session as a line: its device, times, counts and last message
 void wchk_sess_text(const struct wchk_sess *s, char *text);
 
@@ -251,12 +262,11 @@ int wchk_reach_early(const struct wchk_reach *r);
 
 // midi.player.copies: what the copies say of the song's stop in orig. eot
 // is the copy whose tracks all end at the song's end, late the copy from
-// late_from_ms of the song on; track ends at end_ms, the last track end
-// before the stop (track -1 for none)
+// late_from_ms of the song on; ends is wchk_ends_text's of the stop
 void wchk_copies_text(const struct wchk_reach *orig,
                       const struct wchk_reach *eot,
                       const struct wchk_reach *late, u32 late_from_ms,
-                      int track, u32 end_ms, char *text);
+                      const char *ends, char *text);
 
 // /sim: old 0 for the fixed drivers, 1 for those before the fixes
 // a channel's count at us, moving at rate units a second down a ring of

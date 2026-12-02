@@ -543,6 +543,47 @@ int wchk_watch_main(const struct wchk_watch *w) {
   return best;
 }
 
+u32 wchk_watch_reach(const struct wchk_watch *w, int m, u32 count_ms) {
+  const struct wchk_sess *x;
+  u32 t;
+
+  if (m < 0)
+    return 0;
+  x = &w->s[m];
+  if (w->zero == WCHK_NONE || x->t_last == WCHK_NONE || x->t_last < w->zero)
+    return count_ms;
+  t = x->t_last - w->zero;
+  return t < count_ms ? t : count_ms;
+}
+
+void wchk_ends_text(const u32 *ends, int tracks, u32 reach_ms, char *text) {
+  int hit[4], n = 0, t, i;
+  unsigned k;
+
+  for (t = 0; t < tracks && n < 4; t++)
+    if ((ends[t] > reach_ms ? ends[t] - reach_ms : reach_ms - ends[t]) <=
+        WCHK_LATE_MS)
+      hit[n++] = t;
+  text[0] = 0;
+  if (!n)
+    return;
+  k = sprintf(text, "track%s", n > 1 ? "s " : " ");
+  for (i = 0; i < n; i++)
+    k += sprintf(text + k, "%s%d",
+                 !i           ? ""
+                 : i == n - 1 ? " and "
+                              : ", ",
+                 hit[i]);
+  k += sprintf(text + k, " end%s (", n > 1 ? "" : "s");
+  for (i = 0; i < n; i++)
+    k += sprintf(text + k, "%s%.1f",
+                 !i           ? ""
+                 : i == n - 1 ? " and "
+                              : ", ",
+                 ends[hit[i]] / 1000.0);
+  sprintf(text + k, " s)");
+}
+
 void wchk_sess_text(const struct wchk_sess *s, char *text) {
   char buf[400];
   unsigned n;
@@ -696,7 +737,7 @@ static int alike(u32 a, u32 b) {
 void wchk_copies_text(const struct wchk_reach *orig,
                       const struct wchk_reach *eot,
                       const struct wchk_reach *late, u32 late_from_ms,
-                      int track, u32 end_ms, char *text) {
+                      const char *ends, char *text) {
   char buf[400];
   unsigned n;
   double from = late_from_ms / 1000.0;
@@ -707,12 +748,12 @@ void wchk_copies_text(const struct wchk_reach *orig,
   n = sprintf(buf, "the copy whose tracks all end at %.1f s ",
               eot->song_ms / 1000.0);
   if (!wchk_reach_early(eot)) {
-    if (track >= 0)
+    if (ends && ends[0])
       sprintf(buf + n,
               "played to its end, the same messages at the same "
-              "times: the program stops the song where track %d ends "
-              "(%.1f s), not the driver",
-              track, end_ms / 1000.0);
+              "times: the program stops the song where %.90s, not the "
+              "driver",
+              ends);
     else
       sprintf(buf + n,
               "played to its end, the same messages at the same "

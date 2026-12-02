@@ -121,7 +121,7 @@
 #include "wchk.h"
 #include "winio.h"
 
-#define VERSION "1.11"
+#define VERSION "1.12"
 #define TITLE "ES1869 Windows checks"
 #define SIM_ENDS 1  // /sim=ends
 #define SIM_PLACE 2 // /sim=place
@@ -2642,7 +2642,8 @@ static void pl_report(struct prun *p, int check, struct wchk_reach *r) {
   ws.song_ms = p->len_ms;
   ws.have_drv = 1;
   ws.suspended = p->suspended;
-  p->reach_ms = m >= 0 ? pl_reach(p, &p->w.s[m]) : 0;
+  p->reach_ms =
+      m >= 0 ? wchk_watch_reach(&p->w, m, pl_reach(p, &p->w.s[m])) : 0;
   v = wchk_player(&ws, &p->w, p->msgs, p->reach_ms, text);
   res(p->id, check && !stop_now ? v : WCHK_INFO, "%s", text);
   if (stop_now) {
@@ -2682,10 +2683,9 @@ static void pl_report(struct prun *p, int check, struct wchk_reach *r) {
 static void check_player(void) {
   struct wchk_reach orig, ends, late;
   struct esfm_session s[2];
-  char text[WCHK_TEXT];
-  u32 end_ms = 0, late_from = 0, d, best = WCHK_NONE;
+  char text[WCHK_TEXT], where[WCHK_TEXT];
+  u32 late_from = 0;
   UINT err;
-  int t, track = -1;
 
   section("player", "the song in the program for .MID files");
   if (song.err || !song.ev) {
@@ -2713,16 +2713,8 @@ static void check_player(void) {
     rec_free();
     return;
   }
-  // the track whose end is nearest the stop
-  for (t = 0; t < song.s.tracks; t++) {
-    d = song.s.ends[t] > orig.reach_ms ? song.s.ends[t] - orig.reach_ms
-                                       : orig.reach_ms - song.s.ends[t];
-    if (d <= WCHK_LATE_MS && (best == WCHK_NONE || d < best)) {
-      best = d;
-      track = t;
-      end_ms = song.s.ends[t];
-    }
-  }
+  // the tracks that end near the stop
+  wchk_ends_text(song.s.ends, song.s.tracks, orig.reach_ms, where);
   show(IDC_STEP, "a copy of the song whose tracks all end at its end");
   pl_init(&prun, "midi.ends");
   if (!copy_write(&prun, COPY_ENDS, 0, 0)) {
@@ -2746,7 +2738,7 @@ static void check_player(void) {
   rec_free();
   if (stop_now)
     return;
-  wchk_copies_text(&orig, &ends, &late, late_from, track, end_ms, text);
+  wchk_copies_text(&orig, &ends, &late, late_from, where, text);
   if (text[0])
     res("midi.copies", WCHK_INFO, "%s", text);
 }

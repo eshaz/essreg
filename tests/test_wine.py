@@ -993,7 +993,8 @@ class WineTest(unittest.TestCase):
         self.assertEqual(res["midi.copies"], [(
             "INFO", "the copy whose tracks all end at 247.4 s played to its "
             "end, the same messages at the same times: the program stops the "
-            "song where track 4 ends (195.7 s), not the driver")])
+            "song where tracks 4 and 6 end (195.7 and 195.9 s), not the "
+            "driver")])
         self.assertIn("pass=13 fail=1 known=0", text)
         self.assertIn("failed: midi.player", text)
         self.assertFalse([f for f in os.listdir(self.link)

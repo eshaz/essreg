@@ -121,16 +121,18 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   ends 2 seconds after Winamp stops and closes the device, when Winamp's
   position goes back to its start, or 30 seconds after the song's length.
   Then esswchk tells Winamp to stop. The session with the most messages is
-  the song's. Its message count, or its last message near that place in the
-  song, gives how far into the song the messages came. The program's own
-  messages at its start and stop move the count a little. FAIL when those
-  messages stop more than 1.5 seconds before the song's end, the sound stops
-  early, or the driver refused a message. The line says which, and whether a
-  reset came after the messages and how far Winamp's position went. INFO
-  when the program opened neither device in 20 seconds, as when Winamp plays
-  through DirectMusic. Version 1.8 watched only the first session that had
-  messages, which in one run of Winamp was 77 messages, the song's first
-  half second, sent at once.
+  the song's. How far into the song its messages came is the time of its
+  message count, or of its last message near that place in the song, or from
+  version 1.12 by Winamp's clock the time its last message came, whichever
+  is earliest: Winamp's own messages at its start and stop add to the count,
+  such as a note off for each note still on and a pedal release on each
+  channel when it stops. FAIL when those messages stop more than 1.5 seconds
+  before the song's end, the sound stops early, or the driver refused a
+  message. The line says which, and whether a reset came after the messages
+  and how far Winamp's position went. INFO when the program opened neither
+  device in 20 seconds, as when Winamp plays through DirectMusic. Version
+  1.8 watched only the first session that had messages, which in one run of
+  Winamp was 77 messages, the song's first half second, sent at once.
 * **midi.player.1** to **.8**: each session, its device, when it opened and
   closed, its messages with their first and last read and the last message's
   bytes, its notes on, long messages, resets and refusals.
@@ -153,7 +155,8 @@ verdicts are [`src/wchk.c`](../src/wchk.c)'s.
   each channel's program, controllers, pitch bend and pressure there. Both
   are written next to esswchk and deleted after their run.
 * **midi.copies**: what the copies say. The program stops the song where a
-  track ends when `WCHKENDS.MID` plays to its end. Something in the song at
+  track ends when `WCHKENDS.MID` plays to its end, and the line names the
+  tracks that end within 1.5 seconds of the stop. Something in the song at
   that place stops it when `WCHKLATE.MID` stops at the same place. The time
   of playing stops it when `WCHKLATE.MID` plays to its end.
 * **sb.box**: `SB16BOX.BAT`, which esswchk writes next to itself, runs

@@ -435,7 +435,13 @@ static void watch_setup(struct wchk_watch *w, u32 stop_ms, u32 end_ms,
   wchk_watch_read(w, end_ms + 1000, c);
 }
 
+// One Stop's tracks' ends, ms
+static const u32 one_stop_ends[17] = {
+    164883, 165302, 247359, 112399, 195690, 247359, 195852, 246944, 246723,
+    247411, 247359, 146315, 152016, 62359,  81088,  118362, 246778};
+
 static void test_watch(void) {
+  char ends[WCHK_TEXT];
   struct wchk_watch w;
   struct wchk_count c[2];
   struct wchk_song s;
@@ -566,6 +572,25 @@ static void test_watch(void) {
   }
   CHECK_EQ(w.n, WCHK_SESSIONS);
   CHECK_EQ(w.more, 2);
+  // the reach: the count's time, or the program's clock's if earlier
+  watch_setup(&w, 6000, 9000, 1);
+  i = wchk_watch_main(&w);
+  CHECK_EQ(wchk_watch_reach(&w, i, 6800), 6000); // t_last 6500, zero 500
+  CHECK_EQ(wchk_watch_reach(&w, i, 5900), 5900);
+  CHECK_EQ(wchk_watch_reach(&w, -1, 5900), 0);
+  watch_setup(&w, 6000, 9000, 0); // no clock: the count
+  CHECK_EQ(wchk_watch_reach(&w, wchk_watch_main(&w), 6800), 6800);
+  // the tracks that end near a stop, One Stop's at 195.7 s
+  wchk_ends_text(one_stop_ends, 17, 195700, ends);
+  CHECK(!strcmp(ends, "tracks 4 and 6 end (195.7 and 195.9 s)"));
+  wchk_ends_text(one_stop_ends, 17, 194200, ends);
+  CHECK(!strcmp(ends, "track 4 ends (195.7 s)"));
+  wchk_ends_text(one_stop_ends, 17, 247000, ends);
+  CHECK(!strcmp(ends, "tracks 2, 5, 7 and 8 end (247.4, 247.4, 246.9 and "
+                      "246.7 s)"));
+  wchk_ends_text(one_stop_ends, 17, 30000, ends);
+  CHECK(!ends[0]);
+  wchk_ends_text(one_stop_ends, 17, 195700, ends);
   // the copies
   memset(&orig, 0, sizeof(orig));
   orig.played = 1;
@@ -579,38 +604,38 @@ static void test_watch(void) {
   orig.refused = 0;
   eot.reach_ms = 247400;
   CHECK(!wchk_reach_early(&eot));
-  wchk_copies_text(&orig, &eot, &late, 0, 4, 195690, text);
+  wchk_copies_text(&orig, &eot, &late, 0, ends, text);
   CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s played to "
                       "its end, the same messages at the same times: the "
-                      "program stops the song where track 4 ends (195.7 s), "
-                      "not the driver"));
-  wchk_copies_text(&orig, &eot, &late, 0, -1, 0, text);
+                      "program stops the song where tracks 4 and 6 end "
+                      "(195.7 and 195.9 s), not the driver"));
+  wchk_copies_text(&orig, &eot, &late, 0, "", text);
   CHECK(strstr(text, "stops the song by its tracks' ends, not the driver"));
   eot.reach_ms = 195600;
-  wchk_copies_text(&orig, &eot, &late, 0, 4, 195690, text);
+  wchk_copies_text(&orig, &eot, &late, 0, ends, text);
   CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s stopped "
                       "there too: not the tracks' ends"));
   late.played = 1;
   late.song_ms = 97700;
   late.reach_ms = 97700;
-  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  wchk_copies_text(&orig, &eot, &late, 149700, ends, text);
   CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s stopped "
                       "there too: not the tracks' ends; the copy from 149.7 "
                       "s played to its end: not the song there, the stop "
                       "came 195.7 s into the playing"));
   late.reach_ms = 46000;
-  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  wchk_copies_text(&orig, &eot, &late, 149700, ends, text);
   CHECK(strstr(text, "; the copy from 149.7 s stopped at the same place, "
                      "46.0 s into it: something in the song at 195.7 s"));
   late.reach_ms = 20000;
-  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  wchk_copies_text(&orig, &eot, &late, 149700, ends, text);
   CHECK(strstr(text, "; the copy from 149.7 s stopped at 20.0 s of it"));
   eot.reach_ms = 100000;
-  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  wchk_copies_text(&orig, &eot, &late, 149700, ends, text);
   CHECK(!strcmp(text, "the copy whose tracks all end at 247.4 s stopped at "
                       "100.0 s, the song at 195.7 s: no cause found"));
   eot.played = 0;
-  wchk_copies_text(&orig, &eot, &late, 149700, 4, 195690, text);
+  wchk_copies_text(&orig, &eot, &late, 149700, ends, text);
   CHECK(!text[0]);
 }
 
