@@ -31,9 +31,7 @@
  *   /nomidi    no song
  *   /q         the window closes when the run ends
  *   /sim       made-up measures of the fixed drivers, without the card;
- *              /sim=old those of the drivers before the fixes; /sim=ends
- *              and /sim=place a program for .MID files that stops a song
- *              where a track ends, or at a place in it
+ *              /sim=old those of the drivers before the fixes
  *   /base=220, /cfg=800, /novxd  as for essctl
  *
  * Notes:
@@ -67,18 +65,7 @@
  * counts of the device's session (version 8): the messages the driver took
  * and the ones it refused. A run passes when the sound lasts to the song's
  * end, the driver took every message, and nothing was refused. The devices'
- * sessions before esswchk ran come first, such as a player's just before,
- * and then the song opens in the program for .MID files, before the DOS
- * box, whose VM can hold the card until it closes. esswchk watches
- * every session it opens on either device, and Winamp's own state and
- * position through its window's messages (IPC_ISPLAYING,
- * IPC_GETOUTPUTTIME), until the song is over, then tells Winamp to stop.
- * When the program's messages stop early with nothing refused, it plays two
- * copies of the song in the same program, written next to esswchk and
- * deleted after: WCHKENDS.MID, whose tracks all end at the song's end, and
- * if that stops too, WCHKLATE.MID, the song from 45 s before the stop. The
- * first tells a stop where a track ends from the rest, the second a place
- * in the song from a time of playing (midi.copies).
+ * sessions before esswchk ran come first, such as a player's just before.
  *
  * The recorded run's markers are BADC at the start, CDAB at the end and #,
  * the sound's number in three digits, * before each sound, so that one
@@ -121,10 +108,8 @@
 #include "wchk.h"
 #include "winio.h"
 
-#define VERSION "1.15"
+#define VERSION "1.16"
 #define TITLE "ES1869 Windows checks"
-#define SIM_ENDS 1  // /sim=ends
-#define SIM_PLACE 2 // /sim=place
 #define IDC_CHECK 101
 #define IDC_STEP 102
 #define IDC_COUNTS 103
@@ -155,14 +140,13 @@ static const char usage[] =
     "drivers go in, and Windows ends for ESSCHECK in DOS and comes back "
     "for its own.\n\n"
     "Options: /go, /auto, /R, /once=file, /out=file, /log=file, /nobox, "
-    "/midi=file, /nomidi, /q, /sim, /sim=old, /sim=ends, /sim=place, "
-    "/base=220, /cfg=800, /novxd";
+    "/midi=file, /nomidi, /q, /sim, /sim=old, /base=220, /cfg=800, "
+    "/novxd";
 
 static struct {
   char out[144], log[144], once[144], midi[144];
   int autorun, record, nobox, quiet, sim, old, nomidi;
-  int sim_play; // /sim's program for .MID files: SIM_ENDS, SIM_PLACE or 0
-  int go, ask;  // the whole run, from Windows; after an OK
+  int go, ask; // the whole run, from Windows; after an OK
   struct winio_opts io;
 } opt;
 
@@ -1350,12 +1334,8 @@ static void check_opl3_rate(void) {
 #define SBUFS 8                // a stream's buffers
 #define SBUF_BYTES 4096U       // each
 #define SBUF_LATE_MS 15000U    // a stream this late after the song is stuck
-#define PLAYER_OPEN_MS 20000U  // the player opens a device by then
-#define PLAYER_MORE_MS 30000U  // its session ends by the song's end and this
-#define WINAMP_CLASS "Winamp v1.x"
-#define WINAMP_STOP 40047 // Winamp's Stop
 
-// the song: its file in memory and its events, which stay for the player
+// the song: its file in memory and its events
 static struct {
   char path[144];
   HGLOBAL hdata, hev;
@@ -2086,683 +2066,6 @@ static void check_songs(void) {
   rec_free();
 }
 
-// --- the song in the program for .MID files
-// -------------------------------------
-
-#define PLAYER_READ_MS 100U   // the driver's counts read this often
-#define PLAYER_WA_MS 250U     // and Winamp's state
-#define PLAYER_STOP_MS 2000U  // a stopped program's devices close by then
-#define PLAYER_LATE_MS 45000U // a copy from a beat starts this before a stop
-#define WA_IPC WM_USER        // Winamp's WM_WA_IPC
-#define WA_VERSION 0          // IPC_GETVERSION
-#define WA_PLAYING 104        // IPC_ISPLAYING: 1 playing, 3 paused, 0 not
-#define WA_TIME 105 // IPC_GETOUTPUTTIME: the position in ms, the length in s
-#define COPY_ENDS "WCHKENDS.MID"
-#define COPY_LATE "WCHKLATE.MID"
-
-// a run of the program on a file: the song, or one of its copies
-struct prun {
-  const char *id; // its report lines' name
-  char path[144];
-  struct wchk_watch w;
-  int suspended;    // a device was seen suspended
-  u32 len_ms, msgs; // the file's length and messages
-  // a copy from a beat: its messages at its start, the song's first event
-  // after them, and the beat's time in the song
-  u32 chase, first, from_ms;
-  long wa_version, wa_len; // Winamp's, -1 unread
-  u32 reach_ms;            // the file's time its messages reached
-  u32 t_end;               // the watch's end, and why it ended
-  const char *end_why;
-  // what the log has: the sessions opened and closed, Winamp's play
-  // and stop
-  int logged, log_play, log_stop;
-  u8 log_close[WCHK_SESSIONS];
-};
-
-static struct prun prun;
-
-// Winamp told to stop, so that its MIDI device closes
-static void winamp_stop(void) {
-  HWND w = FindWindow(WINAMP_CLASS, NULL);
-
-  if (w)
-    PostMessage(w, WM_COMMAND, WINAMP_STOP, 0);
-}
-
-// Winamp's state: -1 without its window or an answer, 0 stopped, 1
-// playing, 3 paused; its position in ms into *pos
-static int wa_read(u32 *pos) {
-  HWND w = FindWindow(WINAMP_CLASS, NULL);
-  DWORD st, p;
-
-  *pos = 0;
-  if (!w)
-    return -1;
-  st = SendMessage(w, WA_IPC, 0, WA_PLAYING);
-  if (st != 0 && st != 1 && st != 3)
-    return -1;
-  p = SendMessage(w, WA_IPC, 0, WA_TIME);
-  if (p != 0xFFFFFFFFUL)
-    *pos = p;
-  return (int)st;
-}
-
-// Winamp's version and its length of the song, while it plays
-static void wa_info(struct prun *p) {
-  HWND w = FindWindow(WINAMP_CLASS, NULL);
-
-  if (!w)
-    return;
-  p->wa_version = (long)SendMessage(w, WA_IPC, 0, WA_VERSION);
-  p->wa_len = (long)SendMessage(w, WA_IPC, 1, WA_TIME);
-}
-
-// both devices' counts, and whether one is suspended; 0 without them
-static int drv_counts(struct wchk_count *c, int *suspended) {
-  struct esfm_session s[2];
-  int i;
-
-  if (!drv_sessions(s, suspended))
-    return 0;
-  for (i = 0; i < 2; i++) {
-    c[i].msgs = s[i].msgs;
-    c[i].notes = s[i].notes;
-    c[i].longs = s[i].longs;
-    c[i].first_at = s[i].first_at;
-    c[i].last = s[i].last;
-    c[i].resets = s[i].resets;
-    c[i].refused = s[i].refused;
-    c[i].first = s[i].first;
-    c[i].opens = s[i].opens;
-    c[i].closes = s[i].closes;
-    c[i].open = s[i].open;
-  }
-  return 1;
-}
-
-static void pl_init(struct prun *p, const char *id) {
-  memset(p, 0, sizeof(*p));
-  p->id = id;
-  strcpy(p->path, song.path);
-  p->len_ms = song.s.ms;
-  p->msgs = song.s.msgs;
-  p->wa_version = p->wa_len = -1;
-}
-
-// event i's time in the file of p
-static u32 ev_ms(const struct prun *p, u32 i) {
-  return song.ev[i].ms > p->from_ms ? song.ev[i].ms - p->from_ms : 0;
-}
-
-// a message as the driver keeps it, the bytes of its kind compared
-static int same_msg(u32 a, u32 b) {
-  return !((a ^ b) & ((a & 0xE0) == 0xC0 ? 0xFFFFUL : 0xFFFFFFUL));
-}
-
-// how far into the file its messages reached: the time of the session's
-// count, or of its last message where that is near the count, since the
-// program's own messages at its start and stop move the count
-static u32 pl_reach(const struct prun *p, const struct wchk_sess *x) {
-  u32 at, i, j;
-
-  if (x->c.msgs <= p->chase)
-    return 0;
-  at = mf_nth_msg(song.ev, song.s.events, p->first, x->c.msgs - p->chase);
-  if (at >= song.s.events)
-    return p->len_ms;
-  for (j = 0; j < 64; j++) {
-    i = at - j;
-    if (at >= p->first + j && MF_KIND(song.ev[i].data) == MF_MSG &&
-        same_msg(song.ev[i].data, x->c.last))
-      return ev_ms(p, i);
-    i = at + j;
-    if (i < song.s.events && MF_KIND(song.ev[i].data) == MF_MSG &&
-        same_msg(song.ev[i].data, x->c.last))
-      return ev_ms(p, i);
-  }
-  return ev_ms(p, at);
-}
-
-// the file's notes on a block each, its start at lead_ms of the recording
-static void pl_notes(const struct prun *p, double lead_ms) {
-  u32 i, k;
-
-  if (!rec.notes)
-    return;
-  _fmemset(rec.notes, 0, (size_t)rec.max * 2);
-  for (i = p->first; i < song.s.events; i++) {
-    u32 d = song.ev[i].data;
-    if (MF_KIND(d) == MF_MSG && (d & 0xF0) == 0x90 && (d >> 16 & 0x7F)) {
-      k = (u32)((ev_ms(p, i) + lead_ms) / rec.block_ms);
-      if (k < rec.max && rec.notes[k] < 0xFFFF)
-        rec.notes[k]++;
-    }
-  }
-}
-
-// a file read back into a song, without its events; 0, or -1
-static int file_song(const char *path, struct mf_song *s) {
-  HGLOBAL h = 0;
-  u8 MF_HUGE *d;
-  long len;
-  u32 at = 0;
-  int fd, n, err = -1;
-
-  fd = open(path, O_RDONLY | O_BINARY);
-  if (fd < 0)
-    return -1;
-  len = filelength(fd);
-  if (len > 0 && len < 4000000L)
-    h = GlobalAlloc(GMEM_MOVEABLE, len);
-  if (h) {
-    d = (u8 MF_HUGE *)GlobalLock(h);
-    for (; at < (u32)len; at += n) {
-      n = read(fd, (void __far *)(d + at),
-               (u32)len - at > 16384 ? 16384 : (unsigned)((u32)len - at));
-      if (n <= 0)
-        break;
-    }
-    if (at == (u32)len && !mf_read(d, len, s, 0, 0))
-      err = 0;
-    GlobalUnlock(h);
-    GlobalFree(h);
-  }
-  close(fd);
-  return err;
-}
-
-// a copy of the song next to esswchk, written as NAME.$$$ and renamed:
-// the one whose tracks all end at the song's end, or with late the one
-// from the beat nearest from_ms; 0, or -1 with the log saying why
-static int copy_write(struct prun *p, const char *name, int late, u32 from_ms) {
-  char tmp[144], text[220];
-  struct mf_cut cut;
-  HGLOBAL h;
-  u8 MF_HUGE *out;
-  u32 len, at = 0, i;
-  int err, fd = -1, n, ok = 0;
-
-  full_path(name, p->path, sizeof(p->path));
-  err = late ? mf_copy_from(song.data, &song.s, song.ev, from_ms, 0, 0, &len,
-                            &cut)
-             : mf_copy_ends(song.data, song.size, 0, 0, &len);
-  h = err ? 0 : GlobalAlloc(GMEM_MOVEABLE, len);
-  if (h) {
-    out = (u8 MF_HUGE *)GlobalLock(h);
-    err = late ? mf_copy_from(song.data, &song.s, song.ev, from_ms, out, len,
-                              &len, &cut)
-               : mf_copy_ends(song.data, song.size, out, len, &len);
-    strcpy(tmp, p->path);
-    strcpy(strrchr(tmp, '.'), ".$$$");
-    if (!err)
-      fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY,
-                S_IREAD | S_IWRITE);
-    if (fd >= 0) {
-      for (; at < len; at += n) {
-        n = write(fd, (void __far *)(out + at),
-                  len - at > 16384 ? 16384 : (unsigned)(len - at));
-        if (n <= 0)
-          break;
-      }
-      ok = at == len;
-      if (close(fd))
-        ok = 0;
-      if (ok) {
-        remove(p->path);
-        ok = !rename(tmp, p->path);
-      }
-      if (!ok)
-        remove(tmp);
-    }
-    GlobalUnlock(h);
-    GlobalFree(h);
-  }
-  if (!ok) {
-    _bprintf(text, sizeof(text), "Can't write the copy %.140s (%s)", p->path,
-             err ? mf_error(err)
-             : h ? "the disk"
-                 : "no memory");
-    log_line(text);
-    return -1;
-  }
-  if (late) {
-    p->chase = cut.chase;
-    p->first = cut.first;
-    p->from_ms = cut.ms;
-    p->len_ms = song.s.ms > cut.ms ? song.s.ms - cut.ms : 0;
-    p->msgs = cut.chase;
-    for (i = cut.first; i < song.s.events; i++)
-      if (MF_KIND(song.ev[i].data) == MF_MSG)
-        p->msgs++;
-  }
-  return 0;
-}
-
-// the copy gone once the program let it go
-static void copy_remove(const struct prun *p) {
-  char text[200];
-  int i;
-
-  for (i = 0; i < 10 && remove(p->path); i++)
-    if (!wait_ms(500))
-      break;
-  if (!access(p->path, 0)) {
-    _bprintf(text, sizeof(text), "Can't delete the copy %.140s", p->path);
-    log_line(text);
-  }
-}
-
-// /sim=ends: where the model stops a song, the first end of a track past
-// three quarters of it that comes WCHK_LATE_MS or more before its end
-static u32 sim_stop(const struct mf_song *s) {
-  u32 best = s->ms;
-  int t;
-
-  for (t = 0; t < s->tracks; t++)
-    if (s->ends[t] >= s->ms / 4 * 3 && s->ends[t] + WCHK_LATE_MS < s->ms &&
-        s->ends[t] < best)
-      best = s->ends[t];
-  return best;
-}
-
-// /sim: a model of the program on the OPL3 device: it plays the file from
-// the watch's first second to its end, or with /sim=ends to where a track
-// of the file ends past three quarters of it, as Winamp did with One Stop,
-// and with /sim=place to that place of the song in any copy; then a
-// reset, its position on to the file's end, its stop and the close
-static void pl_sim(struct prun *p) {
-  struct wchk_count c[2];
-  struct mf_song fs;
-  u32 t, pos, lim, i = p->first, k, stop = p->len_ms, at;
-  int closed = 0;
-
-  if (opt.sim_play == SIM_ENDS && !file_song(p->path, &fs)) {
-    stop = sim_stop(&fs);
-  } else if (opt.sim_play == SIM_PLACE) {
-    at = sim_stop(&song.s);
-    stop = at > p->from_ms ? at - p->from_ms : 0;
-  }
-  memset(c, 0, sizeof(c));
-  c[0].opens = c[0].closes = 3;
-  c[1].opens = c[1].closes = 4;
-  wchk_watch_start(&p->w, c);
-  c[1].opens++;
-  c[1].open = 1;
-  if (rec.notes)
-    _fmemset(rec.notes, 0, (size_t)rec.max * 2);
-  for (t = 0; t <= p->len_ms + 3000; t += 250) {
-    pos = t > 1000 ? t - 1000 : 0;
-    if (t >= 1000) {
-      wchk_watch_player(&p->w, t, pos <= p->len_ms, pos <= p->len_ms ? pos : 0);
-      lim = pos < stop ? pos : stop;
-      if (!c[1].msgs)
-        c[1].msgs = p->chase;
-      for (; i < song.s.events && ev_ms(p, i) <= lim; i++) {
-        u32 d = song.ev[i].data;
-        if (MF_KIND(d) != MF_MSG)
-          continue;
-        c[1].msgs++;
-        c[1].last = d;
-        if ((d & 0xF0) == 0x90 && (d >> 16 & 0x7F)) {
-          c[1].notes++;
-          k = (u32)((ev_ms(p, i) + 1000) / rec.block_ms);
-          if (rec.notes && k < rec.max && rec.notes[k] < 0xFFFF)
-            rec.notes[k]++;
-        }
-      }
-      if (pos > stop)
-        c[1].resets = 1;
-    }
-    if (t >= p->len_ms + 2000 && !closed) {
-      c[1].closes++;
-      c[1].open = 0;
-      closed = 1;
-    }
-    wchk_watch_read(&p->w, t, c);
-  }
-  // the sound while a note on was sent in the two seconds before, recorded
-  // to the watch's end
-  rec.blocks = (u32)((p->len_ms + 4000) / rec.block_ms);
-  if (rec.blocks > rec.max)
-    rec.blocks = rec.max;
-  for (k = 0; rec.level && k < rec.max; k++)
-    rec.level[k] = wchk_sim_level(rec.notes, rec.max, k, rec.block_ms);
-  p->wa_version = 0x2091;
-  p->wa_len = (long)(p->len_ms / 1000);
-}
-
-// why the watch of p can end at now, or NULL while it goes on
-static const char *pl_over(const struct prun *p, u32 now) {
-  const struct wchk_watch *w = &p->w;
-  u32 closed = 0;
-  int i, open = 0;
-
-  for (i = 0; i < w->n; i++)
-    if (!w->s[i].closed)
-      open = 1;
-    else if (w->s[i].t_close > closed)
-      closed = w->s[i].t_close;
-  if (!w->n) // nothing opened: it plays elsewhere
-    return now > PLAYER_OPEN_MS ? "no MIDI device of the card opened" : 0;
-  if (w->t_first == WCHK_NONE) // opened, and nothing sent
-    return now > PLAYER_OPEN_MS + PLAYER_MORE_MS ? "no message came" : 0;
-  if (now - w->t_first > p->len_ms + PLAYER_MORE_MS)
-    return "the song's length and 30 s more passed";
-  if (w->t_stop != WCHK_NONE &&
-      now - w->t_stop > (open ? 5 : 1) * PLAYER_STOP_MS)
-    return open ? "Winamp stopped 10 s ago" : "Winamp stopped";
-  if (w->restarts && w->p_back > 10000) // it started over after playing
-    return "Winamp went back to its start";
-  // a program whose state can't be read: its sessions closed a while ago
-  if (w->t_play == WCHK_NONE && !open && now - closed > 5000)
-    return "the program's sessions closed";
-  return 0;
-}
-
-// what the watch saw since the last time, into the log: the sessions that
-// opened and closed, and Winamp's start and stop
-static void pl_log(struct prun *p) {
-  const struct wchk_watch *w = &p->w;
-  char text[220];
-  int i;
-
-  for (; p->logged < w->n; p->logged++) {
-    _bprintf(text, sizeof(text), "%s: the %s device opened at %.1f s", p->id,
-             w->s[p->logged].dev ? "OPL3" : "ESFM",
-             w->s[p->logged].t_open / 1000.0);
-    log_line(text);
-  }
-  for (i = 0; i < w->n; i++)
-    if (w->s[i].closed && !p->log_close[i]) {
-      p->log_close[i] = 1;
-      _bprintf(text, sizeof(text), "%s.%d: ", p->id, i + 1);
-      wchk_sess_text(&w->s[i], text + strlen(text));
-      log_line(text);
-    }
-  if (w->t_play != WCHK_NONE && !p->log_play) {
-    p->log_play = 1;
-    _bprintf(text, sizeof(text),
-             "%s: Winamp %lXh plays it from %.1f s, %ld s long by it", p->id,
-             p->wa_version, w->t_play / 1000.0, p->wa_len);
-    log_line(text);
-  }
-  if (w->t_stop != WCHK_NONE && !p->log_stop) {
-    p->log_stop = 1;
-    _bprintf(text, sizeof(text),
-             "%s: Winamp stopped at %.1f s, its position on to %.1f s", p->id,
-             w->t_stop / 1000.0, w->p_max / 1000.0);
-    log_line(text);
-  }
-}
-
-// the watch in the window, once a second, so that it shows the run goes on
-static void pl_show(const struct prun *p, u32 now) {
-  const struct wchk_watch *w = &p->w;
-  const char *name = strrchr(p->path, '\\');
-  char text[120];
-  int m = wchk_watch_main(w), n;
-
-  name = name ? name + 1 : p->path;
-  if (!w->n)
-    n = _bprintf(text, sizeof(text),
-                 "%.13s: %lu s, no MIDI device of the "
-                 "card open yet",
-                 name, now / 1000);
-  else
-    n = _bprintf(text, sizeof(text),
-                 "%.13s: %lu s, %lu messages on the %s "
-                 "device",
-                 name, now / 1000, m >= 0 ? w->s[m].c.msgs : 0UL,
-                 w->s[m >= 0 ? m : w->n - 1].dev ? "OPL3" : "ESFM");
-  if (w->t_play != WCHK_NONE)
-    _bprintf(text + n, sizeof(text) - n, ", Winamp %s at %.1f s",
-             w->state == 1 ? "playing" : "stopped", w->pos / 1000.0);
-  show(IDC_STEP, text);
-}
-
-// the file of p played in the program for .MID files, its sessions on both
-// devices watched until it ends, with the FM recorded; 0, or
-// ShellExecute's error
-static UINT pl_play(struct prun *p) {
-  struct wchk_count c[2];
-  u32 t0, now = 0, last_read = 0, last_wa = 0, last_show = 0, pos;
-  char text[200];
-  HINSTANCE h;
-  int st, i, open;
-
-  rec_start(PLAYER_OPEN_MS + PLAYER_MORE_MS);
-  if (opt.sim) {
-    pl_sim(p);
-    p->end_why = "the model of Winamp ended";
-    pl_log(p);
-    return 0;
-  }
-  if (!drv_counts(c, NULL))
-    memset(c, 0, sizeof(c));
-  wchk_watch_start(&p->w, c);
-  t0 = timeGetTime();
-  h = ShellExecute(dlg, "open", p->path, NULL, NULL, SW_SHOWMINNOACTIVE);
-  if ((UINT)h <= 32) {
-    rec_stop();
-    return (UINT)h ? (UINT)h : 1;
-  }
-  for (;;) {
-    now = timeGetTime() - t0;
-    rec_take();
-    if (now - last_wa >= PLAYER_WA_MS) {
-      st = wa_read(&pos);
-      wchk_watch_player(&p->w, now, st, pos);
-      if (st == 1 && p->wa_len <= 0)
-        wa_info(p);
-      last_wa = now;
-      if (now / 1000 != last_show) {
-        pl_show(p, now);
-        last_show = now / 1000;
-      }
-    }
-    if (now - last_read >= PLAYER_READ_MS && drv_counts(c, &p->suspended)) {
-      wchk_watch_read(&p->w, now, c);
-      pl_log(p);
-      last_read = now;
-    }
-    p->end_why = pl_over(p, now);
-    if (p->end_why || pump())
-      break;
-  }
-  p->t_end = now;
-  if (!p->end_why)
-    p->end_why = "the run stopped";
-  _bprintf(text, sizeof(text), "%s: the watch ended at %.1f s: %s", p->id,
-           now / 1000.0, p->end_why);
-  log_line(text);
-  winamp_stop();
-  // the closes after the stop, 3 s at most
-  for (i = 0; i < 30 && wait_ms(100); i++) {
-    rec_take();
-    if (drv_counts(c, &p->suspended))
-      wchk_watch_read(&p->w, timeGetTime() - t0, c);
-    for (open = 0, st = 0; st < p->w.n; st++)
-      if (!p->w.s[st].closed)
-        open = 1;
-    if (!open)
-      break;
-  }
-  pl_log(p);
-  rec_stop();
-  return 0;
-}
-
-// the program's state as the reads saw it, into text
-static void pl_prog_text(const struct prun *p, int m, char *text) {
-  const struct wchk_watch *w = &p->w;
-  unsigned n;
-
-  if (w->t_play == WCHK_NONE) {
-    strcpy(text, "the program's state can't be read: it isn't Winamp, or it "
-                 "never played");
-    return;
-  }
-  n = _bprintf(text, WCHK_TEXT,
-               "Winamp %lXh, the song %ld s long by it: "
-               "playing from %.1f s",
-               p->wa_version, p->wa_len, w->t_play / 1000.0);
-  if (m >= 0 && w->s[m].t_last != WCHK_NONE)
-    n += _bprintf(text + n, WCHK_TEXT - n, ", at %.1f s at its last message",
-                  w->s[m].p_last / 1000.0);
-  n += _bprintf(text + n, WCHK_TEXT - n, ", on to %.1f s", w->p_max / 1000.0);
-  if (w->t_stop != WCHK_NONE)
-    n += _bprintf(text + n, WCHK_TEXT - n, ", stopped at %.1f s",
-                  w->t_stop / 1000.0);
-  else
-    n += _bprintf(text + n, WCHK_TEXT - n, ", playing at the end");
-  if (w->restarts)
-    _bprintf(text + n, WCHK_TEXT - n, ", back to its start %u times",
-             w->restarts);
-}
-
-// a run's lines: its verdict (a check for the song, INFO for a copy),
-// each session, the program's state, and what the run says of the stop;
-// how far it reached into r, for the copies
-static void pl_report(struct prun *p, int check, struct wchk_reach *r) {
-  struct wchk_song ws;
-  char text[WCHK_TEXT], id[24];
-  double lead;
-  int m, i, v;
-
-  memset(r, 0, sizeof(*r));
-  if (stop_now && !p->w.n) {
-    res(p->id, WCHK_INFO,
-        "stopped by %.40s after %.1f s, before the program opened a MIDI "
-        "device of the card",
-        stop_why, p->t_end / 1000.0);
-    return;
-  }
-  if (!p->w.n) {
-    res(p->id, WCHK_INFO,
-        "the program for .MID files opened neither the ESFM nor the OPL3 "
-        "device in %u s: it plays elsewhere%s",
-        PLAYER_OPEN_MS / 1000,
-        p->w.t_play != WCHK_NONE ? " (Winamp played it)" : "");
-    return;
-  }
-  m = wchk_watch_main(&p->w);
-  lead = p->w.zero != WCHK_NONE      ? p->w.zero
-         : p->w.t_first != WCHK_NONE ? p->w.t_first
-                                     : 0;
-  memset(&ws, 0, sizeof(ws));
-  pl_notes(p, lead);
-  if (rec.level && rec.blocks) {
-    ws.level = rec.level;
-    ws.notes = rec.notes;
-    ws.blocks = rec.blocks < rec.max ? rec.blocks : rec.max;
-    ws.block_ms = rec.block_ms;
-  }
-  ws.lead_ms = lead;
-  ws.song_ms = p->len_ms;
-  ws.have_drv = 1;
-  ws.suspended = p->suspended;
-  p->reach_ms =
-      m >= 0 ? wchk_watch_reach(&p->w, m, pl_reach(p, &p->w.s[m])) : 0;
-  v = wchk_player(&ws, &p->w, p->msgs, p->reach_ms, text);
-  res(p->id, check && !stop_now ? v : WCHK_INFO, "%s", text);
-  if (stop_now) {
-    _bprintf(id, sizeof(id), "%s.stop", p->id);
-    res(id, WCHK_INFO, "stopped by %.40s %.1f s into the watch", stop_why,
-        p->t_end / 1000.0);
-  }
-  for (i = 0; i < p->w.n; i++) {
-    _bprintf(id, sizeof(id), "%s.%d", p->id, i + 1);
-    wchk_sess_text(&p->w.s[i], text);
-    res(id, WCHK_INFO, "%s", text);
-  }
-  if (p->w.unseen || p->w.more) {
-    _bprintf(id, sizeof(id), "%s.more", p->id);
-    res(id, WCHK_INFO,
-        "%u sessions opened and closed between two reads, %u more past the "
-        "%d kept",
-        p->w.unseen, p->w.more, WCHK_SESSIONS);
-  }
-  _bprintf(id, sizeof(id), "%s.prog", p->id);
-  pl_prog_text(p, m, text);
-  res(id, WCHK_INFO, "%s", text);
-  _bprintf(id, sizeof(id), "%s.cause", p->id);
-  wchk_player_cause(&ws, &p->w, p->reach_ms, text);
-  res(id, WCHK_INFO, "%s", text);
-  r->played = 1;
-  r->refused = m >= 0 && p->w.s[m].c.refused;
-  r->reach_ms = p->reach_ms;
-  r->song_ms = p->len_ms;
-}
-
-// the song opened in the program for .MID files, every session it opens on
-// the ESFM and the OPL3 device watched with Winamp's own position, to the
-// song's end; when its messages stop early with nothing refused, two
-// copies of the song in the same program tell a stop where a track ends
-// from one at a place in the song
-static void check_player(void) {
-  struct wchk_reach orig, ends, late;
-  struct esfm_session s[2];
-  char text[WCHK_TEXT], where[WCHK_TEXT];
-  u32 late_from = 0;
-  UINT err;
-
-  section("player", "the song in the program for .MID files");
-  if (song.err || !song.ev) {
-    res("midi.player", WCHK_SKIP, "no song");
-    return;
-  }
-  if (opt.sim ? opt.old : !drv_sessions(s, NULL)) {
-    res("midi.player", WCHK_SKIP,
-        "ESFM.DRV isn't the fixed one 8 or later: no sessions counted");
-    return;
-  }
-  show(IDC_STEP, "the song in the program for .MID files");
-  pl_init(&prun, "midi.player");
-  err = pl_play(&prun);
-  if (err) {
-    rec_free();
-    res("midi.player", WCHK_SKIP, "no program opens %.60s (error %u)",
-        song_name(), err);
-    return;
-  }
-  pl_report(&prun, 1, &orig);
-  memset(&ends, 0, sizeof(ends));
-  late = ends;
-  if (stop_now || !wchk_reach_early(&orig)) {
-    rec_free();
-    return;
-  }
-  // the tracks that end near the stop
-  wchk_ends_text(song.s.ends, song.s.tracks, orig.reach_ms, where);
-  show(IDC_STEP, "a copy of the song whose tracks all end at its end");
-  pl_init(&prun, "midi.ends");
-  if (!copy_write(&prun, COPY_ENDS, 0, 0)) {
-    if (!pl_play(&prun))
-      pl_report(&prun, 0, &ends);
-    copy_remove(&prun);
-  }
-  if (!stop_now && wchk_reach_early(&ends)) {
-    show(IDC_STEP, "a copy of the song from before the stop");
-    pl_init(&prun, "midi.late");
-    if (!copy_write(&prun, COPY_LATE, 1,
-                    orig.reach_ms > PLAYER_LATE_MS
-                        ? orig.reach_ms - PLAYER_LATE_MS
-                        : 0)) {
-      late_from = prun.from_ms;
-      if (!pl_play(&prun))
-        pl_report(&prun, 0, &late);
-      copy_remove(&prun);
-    }
-  }
-  rec_free();
-  if (stop_now)
-    return;
-  wchk_copies_text(&orig, &ends, &late, late_from, where, text);
-  if (text[0])
-    res("midi.copies", WCHK_INFO, "%s", text);
-}
-
 // --- a recorded run
 // --------------------------------------------------------------
 
@@ -3175,11 +2478,7 @@ static void check_box(void) {
 
 // the /sim option as given, with a space before it, or ""
 static const char *sim_option(void) {
-  return !opt.sim                    ? ""
-         : opt.old                   ? " /sim=old"
-         : opt.sim_play == SIM_ENDS  ? " /sim=ends"
-         : opt.sim_play == SIM_PLACE ? " /sim=place"
-                                     : " /sim";
+  return !opt.sim ? "" : opt.old ? " /sim=old" : " /sim";
 }
 
 static void run_all(void) {
@@ -3224,9 +2523,6 @@ static void run_all(void) {
     section("midi", "a song through each MIDI device to its end");
     check_songs();
   }
-  // the program for .MID files before the DOS box, which can hold the card
-  if (!stop_now && !opt.nomidi)
-    check_player();
   if (!stop_now && opt.record)
     check_sounds();
   if (!stop_now)
@@ -3320,15 +2616,9 @@ static int parse(LPSTR p) {
       strncpy(opt.out, arg, sizeof(opt.out) - 1);
     else if (!strcmp(word + 1, "log") && arg && *arg)
       strncpy(opt.log, arg, sizeof(opt.log) - 1);
-    else if (!strcmp(word + 1, "sim") &&
-             (!arg || !stricmp(arg, "old") || !stricmp(arg, "ends") ||
-              !stricmp(arg, "place"))) {
+    else if (!strcmp(word + 1, "sim") && (!arg || !stricmp(arg, "old"))) {
       opt.sim = opt.io.sim = 1;
-      opt.old = arg && !stricmp(arg, "old");
-      opt.sim_play = !arg                     ? 0
-                     : !stricmp(arg, "ends")  ? SIM_ENDS
-                     : !stricmp(arg, "place") ? SIM_PLACE
-                                              : 0;
+      opt.old = arg != NULL;
     } else if (!strcmp(word + 1, "novxd"))
       opt.io.novxd = 1;
     else if (!strcmp(word + 1, "base") && arg)
@@ -3458,7 +2748,7 @@ int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show_) {
   if (parse(cmdline) < 0) {
     log_line("A bad command line; the options are /go, /auto, /R, /once=, "
              "/out=, /log=, /nobox, /midi=, /nomidi, /q, /sim, /sim=old, "
-             "/sim=ends, /sim=place, /base=, /cfg=, /novxd");
+             "/base=, /cfg=, /novxd");
     if (!opt.quiet && !opt.autorun)
       MessageBox(0, usage, TITLE, MB_OK | MB_ICONINFORMATION);
     once_done();
