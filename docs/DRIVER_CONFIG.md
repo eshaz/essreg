@@ -803,15 +803,16 @@ ESS's driver:
   VxD tells Windows of ESS's two drivers only, and 040E answers 0. essctl
   doesn't show this key.
 * **QuietRelease** (default 1). When Windows itself lets go of the DSP, at a
-  wave device's close, or after a mixer change while no wave device is open,
-  the chip stays as it is. ESS's VxD resets the chip there, which sets Audio
-  2's volume (7Ch) to 0 and the analog section back, and the next sound,
-  whose start ES1869.DRV writes 7Ch at once, without the 100 ms that the
-  analog section takes to settle (DS p.51), begins with a click after
-  Windows was idle a few seconds. A DOS program's release still resets the
-  chip, and ESS's code resets it whenever another VM takes the DSP, so a DOS
-  program finds it reset. With 0, every release resets the chip and sends
-  10h 80h, as ESS's driver does. essctl doesn't show this key.
+  wave device's close, at the end of DirectSound's use, or after a mixer
+  change while no wave device is open, the chip stays as it is. ESS's VxD
+  resets the chip there, which sets Audio 2's volume (7Ch) to 0 and the
+  analog section back, and the next sound, whose start ES1869.DRV writes 7Ch
+  at once, without the 100 ms that the analog section takes to settle (DS
+  p.51), begins with a click after Windows was idle a few seconds. A DOS
+  program's release still resets the chip, and ESS's code resets it whenever
+  another VM takes the DSP, so a DOS program finds it reset. With 0, every
+  release resets the chip and sends 10h 80h, as ESS's driver does. essctl
+  doesn't show this key.
 
 ### 6.2 [ES1869.DRV]
 

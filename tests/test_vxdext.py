@@ -437,14 +437,17 @@ class PcmPathTest(VxDBuilds, unittest.TestCase):
     HW_SERVICES = (0x00030000, 0x00040000, 0x00170000)
     TRAPPING = (0x00010098, 0x0001009A)
 
-    def run_steps(self, ext):
+    DSP_PORTS = (0x226, 0x22A, 0x22C, 0x22E)
+
+    def run_steps(self, ext, quiet="1"):
         import vxdemu
         m = self.machine(ext)
         if ext:
             # one look at a count, as ESS's: the emulated count moves at
             # every look, and DmaCountTwice=1 looks until two agree
             # (test_vxdini's test_dma_count_twice)
-            m.start({("ES1869.VXD", "DmaCountTwice"): "0"})
+            m.start({("ES1869.VXD", "DmaCountTwice"): "0",
+                     ("ES1869.VXD", "QuietRelease"): quiet})
         e = m.emu
         e.write32(vxdemu.ADI + 0x4D, 0x7100)    # the DMA channels' handles
         e.write32(vxdemu.ADI + 0x7A, 0x7101)
@@ -511,6 +514,18 @@ class PcmPathTest(VxDBuilds, unittest.TestCase):
         import vxdemu
         stock, ext = self.run_steps(False), self.run_steps(True)
         for s, x in zip(stock, ext):
+            want = self.a2_mode(s)
+            if not s[4][0]:
+                # Windows gave the DSP back (0003, DirectSound's too):
+                # QuietRelease leaves the chip as it is, without ESS's
+                # reset and 10h 80h
+                want = (want[0], want[1],
+                        [a for a in want[2] if a[1] not in self.DSP_PORTS]
+                        ) + want[3:]
+            self.assertEqual(x, want, s[0])
+        # with QuietRelease=0, ESS's reset at every release
+        loud = self.run_steps(True, quiet="0")
+        for s, x in zip(stock, loud):
             self.assertEqual(x, self.a2_mode(s), s[0])
         # the one difference: 71h, here at the first acquisition
         self.assertIn(("out", 0x225, 0x12), stock[0][2])
