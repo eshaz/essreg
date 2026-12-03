@@ -655,9 +655,10 @@ Type `exit` to go back to Windows. To go back to ESS's driver, copy
   of laptops such as the Compaq Armada 1500c, and whether it is on for Audio
   1's DMA channel. `tf=0` turns it off for that channel only, and `tf=1` on
   again, at the DOS prompt only, until the next boot. Under Linux a
-  recording hung the Armada with it on, and
+  recording hung the Armada with it on, but in DOS every DMA mode ran the
+  same with it off and on (essprobe's `typef` group), and
   [docs/ESS_EXTENDED.md](docs/ESS_EXTENDED.md#type-f-dma-on-the-piix4) has
-  what is known under DOS and Windows.
+  the details.
 
 ```
 ES1869 Register Utility (c) 2024 Ethan Halsall <ethan.s.halsall@gmail.com>

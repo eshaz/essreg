@@ -854,11 +854,21 @@ Under DOS and Windows:
   cases with the TSR's own transfer in demand mode and B9h = 02h, and so did
   essprobe's `h4.wrong1` and `h4.wrong2`, single-mode write transfers with
   the chip playing, though the chip drove no data there.
-* So a recording with Type F on is still to try, in a DOS started from the
-  boot menu without Windows, where `essreg tf` would show it on. essprobe's
-  `typef` group is that case: from version 2.3 every DMA mode, playback and
-  recording, with Type F off and then on, which `TYPEF.BAT` runs and resumes
-  after a power cycle ([ESSPROBE.md](ESSPROBE.md#the-typef-group)).
+* **In DOS, Type F changes nothing.** essprobe's `typef` group (version 2.3,
+  through `TYPEF.BAT` in a DOS started from the boot menu, with 76h = 8Dh
+  and 77h = 89h as the POST left them) ran every DMA mode, playback and
+  recording, with Type F off and then on
+  ([ESSPROBE.md](ESSPROBE.md#the-typef-group)). Every case in single and
+  demand mode passed both ways, among them the demand-mode recording with
+  B9h = 02h and the one with the channel masked for 1.5 s as Linux had it,
+  and the laptop stayed up. So Type F alone doesn't stop a recording, and
+  the hang under Linux needed something else that Linux did.
+* **Block mode doesn't carry a stream.** In block mode, which no driver
+  uses, the 8237 moves a channel's whole count at one request, as the 8237
+  is specified to, whatever the chip's FIFO takes. So in the typef group's
+  block cases, with Type F off and on, the count stood still at its start,
+  and a recording wrote the whole buffer at once. `tests/dma8237.py` models
+  it.
 
 `essreg tf` reads 76h and 77h and says whether Type F is on for Audio 1's
 channel (PnP 74h). `tf=0` and `tf=1` change only the register that names

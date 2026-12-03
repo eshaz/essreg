@@ -13,6 +13,11 @@ cycle whose mode doesn't move data that way (verify, the other direction,
 or the undefined 0Ch) goes into `bad`: a card that reads gets FFh, the
 floating bus, and where the channel writes into memory, the memory gets it
 too; a card that writes to a channel that reads memory loses its data.
+In block mode, one request moves the whole count: once a cycle is
+answered, the channel runs on to terminal count, whatever the card asks
+for, as the 8237 does and as essprobe's typef.*_k_* cases found on the
+Armada 1500c's PIIX4. A card with a FIFO takes only what it asked for of
+a read, and a write goes on with the card's last byte or word on the bus.
 """
 
 PAGE_PORTS = {0: 0x87, 1: 0x83, 2: 0x81, 3: 0x82, 4: 0x8F, 5: 0x8B,
@@ -227,6 +232,7 @@ class DMA8237:
         c = self.ch[n]
         size = 2 if c.word else 1
         out = bytearray()
+        tc = False
         for _ in range(units):
             if not self.ready(n):
                 break
@@ -239,7 +245,10 @@ class DMA8237:
                 out += b"\xFF" * size
                 if c.mode & 0x0C == MODE_WRITE:
                     self.memory.write(c.phys(), b"\xFF" * size)
-            self._step(c)
+            tc = self._step(c)
+        if out and not tc and c.mode & 0xC0 == MODE_BLOCK:
+            while not self._step(c):   # the rest of the block, unread
+                pass
         return bytes(out)
 
     def write(self, n, data):
@@ -248,6 +257,7 @@ class DMA8237:
         c = self.ch[n]
         size = 2 if c.word else 1
         done = 0
+        tc = False
         while done + size <= len(data):
             if not self.ready(n):
                 break
@@ -258,7 +268,14 @@ class DMA8237:
             else:
                 self.bad.append((n, c.mode))
             done += size
-            self._step(c)
+            tc = self._step(c)
+        if done and not tc and c.mode & 0xC0 == MODE_BLOCK:
+            last = data[done - size:done]
+            while True:                 # the rest of the block
+                if c.mode & 0x0C == MODE_WRITE:
+                    self.memory.write(c.phys(), last)
+                if self._step(c):
+                    break
         return done
 
     def left(self, n):

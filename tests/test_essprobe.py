@@ -73,6 +73,10 @@ TF_MODES = ["p1_s_b0", "p1_s_b2", "p1_d_b1", "p1_d_b2", "p2_s_t0",
             "r1_d_linux", "p1_k_b2", "p2_k_t2", "r1_k_b2"]
 TYPEF = ["typef.found"] + ["typef.%s.%s" % (tf, m) for tf in ("off", "on")
                            for m in TF_MODES]
+# block mode: one request moves the whole count, so the count that the
+# case measures stands still, Type F off and on, as on the Armada 1500c
+# (TYPEF.TXT of run 15)
+TF_BLOCK = {c for c in TYPEF if "_k_" in c}
 MEAS = ["meas.torn1", "meas.torn2", "meas.agree1", "meas.agree2",
         "meas.clk768", "meas.fmrate", "meas.fm4", "meas.fm5", "meas.adc52"]
 EXPECTS = {"tone", "left", "right", "dual", "low", "none", "pause", "lpause",
@@ -516,6 +520,9 @@ class TypefTest(unittest.TestCase):
         cls.probe = Run(cls.card, only="typef")
 
     def test_every_case_passes(self):
+        """every case passes with Type F off and on, but those in block
+        mode, which fail both ways: the whole buffer goes at one request,
+        so the count stands still, and a recording writes all of it"""
         res = self.probe.results
         self.assertEqual(self.probe.errors, [])
         self.assertEqual(sorted(res), sorted(TYPEF))
@@ -523,12 +530,20 @@ class TypefTest(unittest.TestCase):
             "INFO", "77h=89h, Type F on for DMA 1; 76h=8Dh, Type F on for "
             "DMA 5")])
         for cid in TYPEF[1:]:
-            self.assertEqual([r for r, _d in res[cid]], ["PASS"], cid)
+            want = "FAIL" if cid in TF_BLOCK else "PASS"
+            self.assertEqual([r for r, _d in res[cid]], [want], cid)
             text = self.probe.text(cid)
             tf, mode = cid.split(".")[1:]
             ch = 5 if mode.startswith("p2") else 1
             self.assertIn("Type F %s for DMA %u" % (tf, ch), text)
-            if mode.startswith("r1"):
+            if cid in TF_BLOCK and mode.startswith("r1"):
+                self.assertRegex(text, r"^0 bytes in, 0 Hz measured")
+                self.assertRegex(text,
+                                 r"(\d+) of the buffer's \1 bytes written")
+            elif cid in TF_BLOCK:
+                self.assertRegex(text, r"a%s ch %u 44100 Hz set, 0 "
+                                 "measured" % (mode[1], ch))
+            elif mode.startswith("r1"):
                 self.assertRegex(text, r"44\d\d\d Hz measured, 44\d\d\d set")
                 self.assertRegex(text,
                                  r"(\d+) of the buffer's \1 bytes written")
@@ -573,7 +588,8 @@ class TypefTest(unittest.TestCase):
                 self.assertEqual(self.probe.lines[i - 1].split()[:2],
                                  [w[0], "spec"])
                 self.assertEqual(self.probe.lines[i + 1].split()[:2],
-                                 [w[0], "PASS"])
+                                 [w[0], "FAIL" if w[0] in TF_BLOCK
+                                  else "PASS"])
                 order.append(w[0])
         self.assertEqual(order, TYPEF[1:])
 
@@ -621,8 +637,9 @@ class TypefTest(unittest.TestCase):
                          [("FAIL", "the machine stopped in this case; /K "
                            "went on after it")])
         for cid in TYPEF[hung + 1:]:
-            self.assertEqual(run.results[cid][0][0], "PASS", cid)
-        self.assertEqual(run.failed, 1)
+            self.assertEqual(run.results[cid][0][0],
+                             "FAIL" if cid in TF_BLOCK else "PASS", cid)
+        self.assertEqual(run.failed, 1 + len(TF_BLOCK) // 2)
 
     def test_after_windows(self):
         """with neither register naming a channel, as after Windows, the
@@ -1412,11 +1429,12 @@ class ExeTest(unittest.TestCase):
         self.assertEqual(sorted(res), sorted(TYPEF[hung:]))
         self.assertEqual(res["typef.on.r1_d_b1"][0][0], "FAIL")
         for cid in TYPEF[hung + 1:]:
-            self.assertEqual(res[cid][0][0], "PASS", cid)
+            self.assertEqual(res[cid][0][0],
+                             "FAIL" if cid in TF_BLOCK else "PASS", cid)
         self.assertEqual(card.pci.writes(), [])     # on as the BIOS left it
         card = ChipCard(pci=laptop())
         d, code = self.dos(card, "/A /T /C:typef /K", keys="\r")
-        self.assertEqual(code, 0, d.output)
+        self.assertEqual(code, 6, d.output)         # the block cases fail
         self.assertEqual(sorted(results(self.report(d))), sorted(TYPEF))
         self.assertEqual([(r, v) for _d, r, v in card.pci.writes()], [
             (0x77, 0x09), (0x76, 0x0D), (0x77, 0x89), (0x76, 0x8D)])

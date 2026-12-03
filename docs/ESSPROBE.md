@@ -167,7 +167,11 @@ such as `t2=0` for Audio 2's single transfers.
   around it, with the register's setting. The group runs only when named,
   never in a whole run or in `ESSCHECK.BAT`, and asks first. Version 1.9
   adds the group, and version 2.3 the playback, the modes and the switching
-  of Type F.
+  of Type F. On the Armada 1500c every case passed with Type F off and on
+  but the three in block mode, which failed both ways, since one request
+  there moves the whole count: the count stands still, and a recording
+  writes the whole buffer at once
+  ([ESS_EXTENDED.md](ESS_EXTENDED.md#type-f-dma-on-the-piix4)).
 
 Every case uses the DMA channels that the card is configured for, Audio 1's
 (PnP 74h) and Audio 2's (75h), since other devices may own the others. An h1
