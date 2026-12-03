@@ -30,6 +30,7 @@
 #define WAVE_OPT_FM_RECORD 0x0010 // FMRecordDevice
 #define WAVE_OPT_FM_DAC 0x0020    // FMKeepsDAC
 #define WAVE_OPT_A2_VOL 0x0040    // Audio2KeepsVolume
+#define WAVE_OPT_A2_RATE 0x0080   // Audio2KeepsRate
 #define WAVE_OPT_A2_4X 0x0100     // Audio2Oversampling
 #define WAVE_OPT_A2_FILTER 0x0200 // Audio2Filter
 #define WAVE_OPT_READ 0x8000      // SYSTEM.INI was read

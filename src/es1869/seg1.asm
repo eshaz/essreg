@@ -1997,7 +1997,11 @@ L1_116A:
         xor_ al,al                                      ; 1170
         push ax                                         ; 1172
         push cs                                         ; 1173
+%if ES1869_FIX
+        call a2_init_write              ; essreg: 70h, 72h kept (Audio2KeepsRate)
+%else
         call mixer_write                                ; 1174
+%endif
         inc si                                          ; 1177
         cmp byte [si+0xa8],0x0                          ; 1178
         jnz short L1_116A                               ; 117D
@@ -2009,14 +2013,22 @@ L1_117F:
         mov al,0xff                                     ; 1183
         push ax                                         ; 1185
         push cs                                         ; 1186
+%if ES1869_FIX
+        call a2_init_write              ; essreg: and not parked at FFh
+%else
         call mixer_write                                ; 1187
+%endif
         push di                                         ; 118A
         mov al,0x72                                     ; 118B
         push ax                                         ; 118D
         mov al,0xff                                     ; 118E
         push ax                                         ; 1190
         push cs                                         ; 1191
+%if ES1869_FIX
+        call a2_init_write              ; essreg: nor this
+%else
         call mixer_write                                ; 1192
+%endif
         mov ax,0x1                                      ; 1195
         pop si                                          ; 1198
         pop di                                          ; 1199

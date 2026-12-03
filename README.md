@@ -619,7 +619,7 @@ program opens the wave device and plays, and when Windows starts or resumes.
 
 The driver is rebuilt from the source in [`src/es1869`](src/es1869), and
 `python3 tools/build_es1869drv.py --stock --verify` rebuilds the original
-byte for byte. The changes are nineteen instructions and table entries of
+byte for byte. The changes are twenty-two instructions and table entries of
 ESS's code, each kept at the same length, and code added after ESS's, which
 stays at its addresses. The driver replaces ESS's 4.04.00.1319 only, so
 check the version as for [`ESFM.DRV`](#before-you-start).

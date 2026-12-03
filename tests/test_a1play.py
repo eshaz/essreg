@@ -36,7 +36,7 @@ except ImportError:
 A1_MAGIC = 0xA1A1
 OPT_A1_DEVICE, OPT_A1_SHARED, OPT_A1_FILTER = 0x0001, 0x0002, 0x0004
 OPT_DUAL, OPT_FM_RECORD, OPT_FM_DAC = 0x0008, 0x0010, 0x0020
-OPT_A2_VOL = 0x0040
+OPT_A2_VOL, OPT_A2_RATE = 0x0040, 0x0080
 OPT_A2_4X, OPT_A2_FILTER, OPT_READ = 0x0100, 0x0200, 0x8000
 MMSYSERR_BADDEVICEID, MMSYSERR_NOTENABLED = 2, 3
 MMSYSERR_ALLOCATED, MMSYSERR_NOTSUPPORTED = 4, 8
@@ -1003,11 +1003,12 @@ class SettingsTest(A1Case):
         e = self.enable({})
         self.assertEqual(self.opts(e), OPT_READ | OPT_A1_DEVICE |
                          OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD |
-                         OPT_FM_DAC | OPT_A2_VOL)
+                         OPT_FM_DAC | OPT_A2_VOL | OPT_A2_RATE)
         self.assertEqual([k for _s, k, _d, _f in e.ppint], [
             "Audio1Device", "SharedWaveOut", "Audio1Filter",
             "DualPlayback", "FMRecordDevice", "FMKeepsDAC",
-            "Audio2Oversampling", "Audio2Filter", "Audio2KeepsVolume"])
+            "Audio2Oversampling", "Audio2Filter", "Audio2KeepsVolume",
+            "Audio2KeepsRate"])
 
     def test_each_key(self):
         for key, bit, default in (("Audio1Device", OPT_A1_DEVICE, 1),
@@ -1016,7 +1017,8 @@ class SettingsTest(A1Case):
                                   ("DualPlayback", OPT_DUAL, 1),
                                   ("FMRecordDevice", OPT_FM_RECORD, 1),
                                   ("FMKeepsDAC", OPT_FM_DAC, 1),
-                                  ("Audio2KeepsVolume", OPT_A2_VOL, 1)):
+                                  ("Audio2KeepsVolume", OPT_A2_VOL, 1),
+                                  ("Audio2KeepsRate", OPT_A2_RATE, 1)):
             for value, on in (("1", True), ("0", False), ("yes", False)):
                 with self.subTest(key=key, value=value):
                     e = self.enable({("ES1869.DRV", key): value})

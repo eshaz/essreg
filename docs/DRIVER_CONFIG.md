@@ -692,6 +692,7 @@ SharedWaveOut=0
 FMRecordDevice=0
 FMKeepsDAC=0
 Audio2KeepsVolume=0
+Audio2KeepsRate=0
 Audio2Oversampling=1
 Audio2Filter=1
 Audio1Filter=1
@@ -864,16 +865,24 @@ key does at 1, and the sentence that begins "With 0" says what happens at 0:
   driver sets 7Ch to 0 there, as ESS's driver does, and the DAC's output,
   whose DC offset the volume scales, steps to 0 right after the sound, which
   can be heard as a click.
+* **Audio2KeepsRate** (default 1). A wave device's open and close leave
+  Audio 2's sample rate and filter clock (mixer 70h and 72h) as they are,
+  and the open sets the sound's own, as the Linux driver sets them only for
+  a stream. With 0, the driver sets both to 0 and then to FFh there, as
+  ESS's driver does, so the Audio 2 DAC idles on its fastest clocks, and its
+  output steps when the next open slows them, a click before a sound once
+  Windows has closed the device after the last one, a few seconds after it.
 
 With `Audio1Device=0` and `SharedWaveOut=0`, the driver answers every wave
 output message as ESS's driver does, and `SettingsTest` in
 `tests/test_a1play.py` compares the two. `Audio1Filter` and `DualPlayback`
 then have no effect. With `Audio2KeepsVolume=0` too, it stops Audio 2 as
 ESS's driver does, which `Audio2StopTest` in `tests/test_es1869drv.py`
-compares. With `FMRecordDevice=0`, it answers every wave input message as
-ESS's driver does. With every key at 0, the enable, the FM driver's open and
-close and the MPU-401's take and release write the mixer as ESS's driver
-does, which `MusicDacTest` in `tests/test_fmwave.py` checks.
+compares, and with `Audio2KeepsRate=0` it opens and closes Audio 2 as ESS's
+does (`Audio2ModeTest`). With `FMRecordDevice=0`, it answers every wave
+input message as ESS's driver does. With every key at 0, the enable, the FM
+driver's open and close and the MPU-401's take and release write the mixer
+as ESS's driver does, which `MusicDacTest` in `tests/test_fmwave.py` checks.
 `ESSWaveTableChip` (section 2.2) still keeps the DAC FM's even when I2S data
 comes in, since ESS's code then skips these places.
 

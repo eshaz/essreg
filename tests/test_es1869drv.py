@@ -44,10 +44,10 @@ DEMAND = 0x80               # dev+2Bh bit 7, demand transfers
 PPINT = (1, 127)            # KERNEL.GetPrivateProfileInt
 OPT_A1_DEVICE, OPT_A1_SHARED, OPT_A1_FILTER = 0x0001, 0x0002, 0x0004
 OPT_DUAL, OPT_FM_RECORD, OPT_FM_DAC = 0x0008, 0x0010, 0x0020
-OPT_A2_VOL = 0x0040
+OPT_A2_VOL, OPT_A2_RATE = 0x0040, 0x0080
 OPT_A2_4X, OPT_A2_FILTER, OPT_READ = 0x0100, 0x0200, 0x8000
 OPT_DEFAULT = (OPT_A1_DEVICE | OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD |
-               OPT_FM_DAC | OPT_A2_VOL)
+               OPT_FM_DAC | OPT_A2_VOL | OPT_A2_RATE)
 
 
 def profile_int(value):
@@ -275,11 +275,17 @@ class Audio2ModeTest(unittest.TestCase):
                 stock, fixed = self.run_both(old, Drv.wave_open)
                 self.assertEqual(stock.mixer[0x71], old | 0x12)
                 self.assertEqual(fixed.mixer[0x71], (old & ~0x10) | 0x0E)
-                # the rest as ESS's: 70h-78h to 0, then 70h and 72h FFh
-                self.assertEqual(stock.writes[1:], fixed.writes[1:])
-                self.assertEqual(fixed.writes[1:], [
+                # ESS's: 70h-78h to 0, then 70h and 72h FFh, Audio 2's
+                # clocks parked; Audio2KeepsRate leaves 70h and 72h
+                self.assertEqual(stock.writes[1:], [
                     (0x70, 0), (0x72, 0), (0x74, 0), (0x76, 0), (0x78, 0),
                     (0x70, 0xFF), (0x72, 0xFF)])
+                self.assertEqual(fixed.writes[1:],
+                                 [(0x74, 0), (0x76, 0), (0x78, 0)])
+                # with the key at 0, as ESS's
+                stock, fixed = self.run_both(
+                    old, Drv.wave_open, OPT_DEFAULT & ~OPT_A2_RATE)
+                self.assertEqual(stock.writes[1:], fixed.writes[1:])
 
     def test_playback_start(self):
         for old in (0x0A, 0x1A, 0x2A, 0x3A):
@@ -427,7 +433,8 @@ class SettingsTest(unittest.TestCase):
             ("ES1869.DRV", "FMKeepsDAC", 1, "SYSTEM.INI"),
             ("ES1869.DRV", "Audio2Oversampling", 0, "SYSTEM.INI"),
             ("ES1869.DRV", "Audio2Filter", 0, "SYSTEM.INI"),
-            ("ES1869.DRV", "Audio2KeepsVolume", 1, "SYSTEM.INI")])
+            ("ES1869.DRV", "Audio2KeepsVolume", 1, "SYSTEM.INI"),
+            ("ES1869.DRV", "Audio2KeepsRate", 1, "SYSTEM.INI")])
 
     def test_each_key(self):
         for key, bit in (("Audio2Oversampling", OPT_A2_4X),
@@ -438,9 +445,10 @@ class SettingsTest(unittest.TestCase):
                     d = self.enable({("ES1869.DRV", key): value})
                     self.assertEqual(d.opts, OPT_READ | OPT_DEFAULT |
                                      (bit if on else 0))
-        # FMKeepsDAC and Audio2KeepsVolume: on unless 0
+        # FMKeepsDAC, Audio2KeepsVolume and Audio2KeepsRate: on unless 0
         for key, bit in (("FMKeepsDAC", OPT_FM_DAC),
-                         ("Audio2KeepsVolume", OPT_A2_VOL)):
+                         ("Audio2KeepsVolume", OPT_A2_VOL),
+                         ("Audio2KeepsRate", OPT_A2_RATE)):
             for value, on in (("1", True), ("0", False), (" 2", True),
                               ("yes", False), ("", False)):
                 with self.subTest(key=key, value=value):
@@ -476,6 +484,9 @@ class SettingsTest(unittest.TestCase):
 # instruction of the same length under ES1869_FIX
 HOOKS = [
     (1, 0x1158, 0x1159),    # audio2_init: 71h read through a2_mode_read
+    (1, 0x1175, 0x1176),    # and its writes of 70h-78h: a2_init_write
+    (1, 0x1188, 0x1189),    # its 70h = FFh
+    (1, 0x1193, 0x1194),    # its 72h = FFh
     (1, 0x115B, 0x115B),    # and or al,02h (ESS: 12h)
     (1, 0x1745, 0x1746),    # audio2_stop's 7Ch = 0: a2_stop_volume
     (3, 0x47E2, 0x47E3),    # the device structure: the Audio 1 player after

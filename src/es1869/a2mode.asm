@@ -16,6 +16,14 @@
 ; filter too (docs/AUDIO_PIPELINE.md).  Audio2Oversampling=1 with
 ; Audio2Filter=1 and Audio1Filter=1 gives ESS's value back.
 ;
+; ESS's audio2_init, at the wave-out open and close, also sets Audio 2's
+; sample rate and filter clock (70h, 72h) to 0 and then to FFh, and the
+; open sets the sound's rate after it: Audio 2's DAC idles on its fastest
+; clocks, and its output steps when the next open slows them, a click
+; before a sound once Windows closed the device after the last one.  With
+; Audio2KeepsRate (the default) the open and close leave them as they are
+; (a2_init_write), as the Linux driver does.
+;
 ; ESS's audio2_stop also sets the Audio 2 volume (7Ch) to 0, right after
 ; each sound, which steps the DAC's DC offset to 0, a click.  With
 ; Audio2KeepsVolume (the default) the stop leaves 7Ch as it is
@@ -62,3 +70,20 @@ a2_stop_volume:
         test    byte [es_opts],OPT_A2_VOL
         jz      mixer_write
         retf    6
+
+; a2_init_write(dev, reg, value), far pascal, in place of ESS's
+; mixer_write in audio2_init (1:1174, 1:1187, 1:1192): with
+; Audio2KeepsRate, 70h and 72h keep the rate and filter clock they have
+a2_init_write:
+        test    byte [es_opts],OPT_A2_RATE
+        jz      .write
+        push    bp
+        mov     bp,sp
+        mov     al,[bp+8]               ; the register
+        pop     bp
+        cmp     al,0x70
+        je      .keep
+        cmp     al,0x72
+        jne     .write
+.keep:  retf    6
+.write: jmp     mixer_write
