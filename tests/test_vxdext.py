@@ -90,7 +90,7 @@ class ExtensionTest(VxDBuilds, unittest.TestCase):
         m, _hw = self.emu()
         out, cf = self.api(m, 0x0400)
         self.assertFalse(cf)
-        self.assertEqual(out["EAX"] & 0xFFFF, 0x0130)
+        self.assertEqual(out["EAX"] & 0xFFFF, 0x0131)
         # DrqLatch and the DirectSound lock are off
         self.assertEqual(out["EBX"] & 0xFFFF, 0x9FFF)
         self.assertEqual(out["EDX"] & 0xFFFF, 16)
@@ -365,6 +365,7 @@ HOOKS = [
     (4, 0x09C2, 0x09C5),    # a node removed: ESSREG_Node_Remove
     (5, 0x100E, 0x100E),    # the per-VM node's size
     (5, 0x10B2, 0x10B5),    # Release_Resources, FM: ESSREG_FM_Released
+    (5, 0x1105, 0x1108),    # Release_Resources, DSP: ESSREG_Release_Reset
     (5, 0x110C, 0x110F),    # Release_Resources, DSP: ESSREG_DSP_Restore
     (5, 0x122A, 0x122D),    # Acquire_Resources, FM: ESSREG_FM_Reset
     (5, 0x127A, 0x127D),    # Acquire_Resources, DSP: ESSREG_DSP_Save

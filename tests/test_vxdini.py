@@ -48,15 +48,17 @@ KEYS = {                            # key: its bit in ESSREG_Opts
     (VXD, "SoundBlaster16"): 0x4000,
 }
 DEFAULT, READ = 0x48FF, 0x8000
-# the keys without a bit: the Sound Blaster 16's channel and Audio 2, and
-# ESS's looks at a DMA count
+# the keys without a bit: the Sound Blaster 16's channel and Audio 2,
+# ESS's looks at a DMA count, ESFMOPL3.DRV, and the reset at Windows'
+# release
 OTHER = ((VXD, "SoundBlaster16DMA"), (VXD, "SoundBlaster16Audio2"),
-         (VXD, "DmaCountTwice"), (VXD, "Opl3Driver"))
+         (VXD, "DmaCountTwice"), (VXD, "Opl3Driver"), (VXD, "QuietRelease"))
 # every change off: ESS's driver
 ESS = {key: "0" for key in KEYS}
 ESS.update({(DRV, "Audio2Oversampling"): "1", (DRV, "Audio2Filter"): "1",
             (DRV, "Audio1Filter"): "1", (VXD, "SoundBlaster16Audio2"): "0",
-            (VXD, "DmaCountTwice"): "0", (VXD, "Opl3Driver"): "0"})
+            (VXD, "DmaCountTwice"): "0", (VXD, "Opl3Driver"): "0",
+            (VXD, "QuietRelease"): "0"})
 WIN_AUDIO = 0x220
 
 
@@ -156,7 +158,7 @@ class ReadTest(VxDBuilds, unittest.TestCase):
         m.start({})
         out, cf = m.api(VM_SYS, 0x0400)
         self.assertFalse(cf)
-        self.assertEqual(out["EAX"] & 0xFFFF, 0x0130)
+        self.assertEqual(out["EAX"] & 0xFFFF, 0x0131)
         # DrqLatch and the DirectSound lock are off
         self.assertEqual(out["EBX"] & 0xFFFF, 0x9FFF)
         self.assertEqual(out["ECX"] & 0xFFFF, DEFAULT | READ)
@@ -355,6 +357,42 @@ class EachSettingTest(VxDBuilds, unittest.TestCase):
                     self.assertEqual(read(), 0x2000 - looks * step)
                     self.assertEqual(
                         e.services.count(SVC_VDMAD_GET_PHYS_COUNT) - n, looks)
+
+    def resets(self, m, since):
+        """the chip's resets (Audio_Base+6 bit 0 set) since log entry
+        `since`"""
+        return [v for op, p, v in m.hw.log[since:]
+                if op == "out" and p == WIN_AUDIO + 6 and v & 1]
+
+    def test_quiet_release(self):
+        # on, the default: Windows' own release of the DSP (0003, as at a
+        # wave device's close or after a mixer change) leaves the chip as
+        # it is, 7Ch with it; 0: ESS's reset and 10h 80h. A DOS VM's
+        # release resets either way, and ESS's acquire resets the chip
+        # when the DSP goes to another VM, after a quiet release too
+        for ini, quiet in (({}, True), ({(VXD, "QuietRelease"): "0"}, False),
+                           ({(VXD, "QuietRelease"): "2"}, True)):
+            with self.subTest(ini=ini):
+                m = self.machine_with({**ini, (VXD, "SoundBlaster16"): "0"})
+                _o, cf = m.api(VM_SYS, 0x0002, EBX=1, EAX=WIN_AUDIO)
+                self.assertFalse(cf)
+                m.hw.mixer[0x7C] = 0x88
+                n = len(m.hw.log)
+                _o, cf = m.api(VM_SYS, 0x0003, EBX=1, EAX=WIN_AUDIO)
+                self.assertFalse(cf)
+                self.assertEqual(len(self.resets(m, n)), 0 if quiet else 1)
+                dsp = [v for op, p, v in m.hw.log[n:]
+                       if op == "out" and p == WIN_AUDIO + 0x0C]
+                self.assertEqual(dsp, [] if quiet else [0x10, 0x80])
+                self.assertEqual(m.adi32(0x35), 0)      # released all the same
+                # a DOS program takes the DSP: ESS's reset for the new owner
+                n = len(m.hw.log)
+                m.inb(VM_DOS, WIN_AUDIO + 0x0C)
+                self.assertEqual(m.adi32(0x35), VM_DOS)
+                self.assertEqual(len(self.resets(m, n)), 1)
+                n = len(m.hw.log)
+                m.program_end(VM_DOS)
+                self.assertEqual(len(self.resets(m, n)), 1)
 
     def presence(self, m, present):
         # ESS's call at 5:0680 as the card starts, through the hook

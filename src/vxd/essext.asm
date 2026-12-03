@@ -85,7 +85,7 @@
 ;
 ; Licensed under GPL Version 3.0
 
-ESSREG_VERSION          equ 0x0130
+ESSREG_VERSION          equ 0x0131
 ESSREG_COUNT_AGREE      equ 32          ; two readings of a moving channel
 ESSREG_COUNT_TRIES      equ 4           ; this close agree; readings at most
 ESSREG_FEATURES         equ 0xFFFF      ; mixer, controller, ports, config,
@@ -1278,6 +1278,24 @@ ESSREG_DSP_Save:
         pop     ecx
         pop     eax
 .stock: jmp     Save_DOS_Mixer
+
+; in place of ESS's DSP_Reset_On_Release when the VM in EBX lets go of the
+; DSP (5:1104), EDX = Audio_Base: with QuietRelease, Windows' own release
+; (the system VM: a wave device's close, and ES1869.DRV's hold of the DSP
+; around a mixer change while no device is open) leaves the chip as it is.
+; The reset set Audio 2's volume (7Ch) to 0 and the analog section back,
+; and ES1869.DRV's next start writes 7Ch at once, without the 100 ms the
+; analog section takes to settle (DS p.51), a click before the next sound
+; after Windows was idle. A DOS VM's release resets as ESS's does, and ESS's
+; acquire resets the chip whenever another VM takes the DSP (5:1252). CF
+; as DSP_Reset_On_Release's
+ESSREG_Release_Reset:
+        cmp     dword [ESSREG_Quiet_Release],0
+        je      DSP_Reset_On_Release
+        VxDCall Test_Sys_VM_Handle
+        jne     DSP_Reset_On_Release
+        clc
+        ret
 
 ; in place of ESS's Restore_DOS_Mixer when a VM (EBX) releases the DSP:
 ; after ESS's own restore, all of Windows' saved mixer goes back
@@ -6789,8 +6807,12 @@ ESSREG_Read_Settings:
         mov     [ESSREG_Count_Twice],eax ; DmaCountTwice: 0 or not
         jmp     .skip
 .opl3:  cmp     dword [ebx],ESSREG_Key_Opl3
-        jne     .bit
+        jne     .quiet
         mov     [ESSREG_Opl3_Driver],eax ; Opl3Driver: 0 or not
+        jmp     .skip
+.quiet: cmp     dword [ebx],ESSREG_Key_Quiet
+        jne     .bit
+        mov     [ESSREG_Quiet_Release],eax ; QuietRelease: 0 or not
         jmp     .skip
 .bit:   mov     ecx,[ebx+8]             ; its bit
         or      eax,eax
@@ -7204,6 +7226,8 @@ ESSREG_Count_Twice:     dd 1            ; DmaCountTwice: ESS's looks at a
                                         ; count until two readings agree
 ESSREG_Opl3_Driver:     dd 1            ; Opl3Driver: ESFMOPL3.DRV is there
                                         ; with ESFM.DRV (ESSREG_FM_Presence)
+ESSREG_Quiet_Release:   dd 1            ; QuietRelease: no reset at Windows'
+                                        ; release (ESSREG_Release_Reset)
 ESSREG_Opl3_Node:       dd 0            ; the card it was said of, for 040E
 ESSREG_Opl3_Len:        dd 0            ; and the card's key's Driver for it
 ESSREG_Opl3_Buf:        times ESSREG_OPL3_BUF db 0
@@ -7287,6 +7311,7 @@ ESSREG_Settings:
         dd ESSREG_Key_S16A2, ESSREG_Sec_VxD, 0  ; no bit either
         dd ESSREG_Key_Twice, ESSREG_Sec_VxD, 0  ; nor here
         dd ESSREG_Key_Opl3, ESSREG_Sec_VxD, 0   ; nor here
+        dd ESSREG_Key_Quiet, ESSREG_Sec_VxD, 0  ; nor here
         dd 0
 ESSREG_Sec_VxD:         db "ES1869.VXD", 0
 ESSREG_Sec_Drv:         db "ES1869.DRV", 0
@@ -7309,6 +7334,7 @@ ESSREG_Key_S16DMA:      db "SoundBlaster16DMA", 0
 ESSREG_Key_S16A2:       db "SoundBlaster16Audio2", 0
 ESSREG_Key_Twice:       db "DmaCountTwice", 0
 ESSREG_Key_Opl3:        db "Opl3Driver", 0
+ESSREG_Key_Quiet:       db "QuietRelease", 0
 ESSREG_Opl3_Key:        db "Drivers\midi\esfmopl3.drv", 0
 ESSREG_Opl3_Value:      db "Driver", 0
 ESSREG_Opl3_Reg:        db "midi\esfmopl3.drv", 0

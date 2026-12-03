@@ -130,11 +130,15 @@ translation for both channels.
 
 Releasing a resource (`Release_Resources`, o5:1061) turns trapping back on.
 For the DSP, the driver resets it and sends DSP commands 10h and 80h, a
-direct output of silence (`DSP_Reset_On_Release`). For a DOS VM, the driver
-also restores the saved mixer registers (`Restore_DOS_Mixer`) and 7Fh bit 0.
-Before it writes the mixer registers back, it sends DSP commands C6h and
-C3h, reads a byte, and sends C2h 01h if the byte's bit 0 is clear. These
-commands aren't in the data sheet.
+direct output of silence (`DSP_Reset_On_Release`). The reset sets Audio 2's
+volume (7Ch) to 0, so the next Windows sound, whose start writes 7Ch at
+once, clicked after Windows was idle; the extension leaves the chip as it is
+at the system VM's release (`ESSREG_Release_Reset`, `QuietRelease`), since
+the acquire resets it anyway when another VM takes the DSP (o5:1252). For a
+DOS VM, the driver also restores the saved mixer registers
+(`Restore_DOS_Mixer`) and 7Fh bit 0. Before it writes the mixer registers
+back, it sends DSP commands C6h and C3h, reads a byte, and sends C2h 01h if
+the byte's bit 0 is clear. These commands aren't in the data sheet.
 
 Releasing FM doesn't silence the synthesizer, so notes left on keep sounding
 until the next FM acquisition resets it. When nothing is owned any more and
@@ -838,7 +842,7 @@ it by hand:
    `ES1869VX.ORG` in the same directory, the name essinst uses too.
 2. Copy `build\ES1869.VXD` over `C:\WINDOWS\SYSTEM\ES1869.VXD`.
 3. Restart Windows. essctl's *Device information* page now shows "Register
-   API: version 1.30".
+   API: version 1.31".
 
 If sound stops working, run `essinst /restore`. If Windows doesn't start,
 restart, press F8 at "Starting Windows 95", choose *Command prompt only*,

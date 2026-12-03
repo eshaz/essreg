@@ -273,11 +273,13 @@ brackets each batch of port accesses:
 3. After the batch, it releases the DSP (0003), but only if step 1 found it
    free.
 
-This leaves ownership exactly as it was, and the release costs one DSP
-reset, the same as closing a wave device. Because every refresh would be one
-of these brackets, essctl doesn't refresh on a timer with ESS's driver. The
-group 4 functions do their I/O at ring 0, where nothing is trapped, and they
-never acquire anything, so they have none of these side effects.
+This leaves ownership exactly as it was. With ESS's driver the release costs
+one DSP reset, the same as closing a wave device; the rebuilt one leaves the
+chip as it is at Windows' own release (`QuietRelease`). Because every
+refresh would be one of these brackets, essctl doesn't refresh on a timer
+with ESS's driver. The group 4 functions do their I/O at ring 0, where
+nothing is trapped, and they never acquire anything, so they have none of
+these side effects.
 
 ## Group 4: register access (essreg)
 
@@ -302,7 +304,7 @@ in another VM, or the driver's own interrupt code.
 
 The functions have these inputs and outputs:
 
-* **0400** takes nothing and returns AX = 0130h (version 1.30), BX = the
+* **0400** takes nothing and returns AX = 0131h (version 1.31), BX = the
   feature bits (FFFFh with every change on), CX = the SYSTEM.INI settings
   and DX = the number of functions (16).
 * **0401** takes BL = a mixer register and returns AL = its value.

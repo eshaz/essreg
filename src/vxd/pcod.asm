@@ -1637,7 +1637,11 @@ L5_10D9:
 L5_10FB:
         call L5_0D71                                    ; 10FB
         movzx edx,word [edi+0x6]                        ; 1100
+%if ESSREG_EXT
+        call ESSREG_Release_Reset                       ; essreg: not Windows' own
+%else
         call DSP_Reset_On_Release                       ; 1104
+%endif
         jc short L5_1110                                ; 1109
 %if ESSREG_EXT
         call ESSREG_DSP_Restore                         ; essreg: all of the mixer
