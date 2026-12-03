@@ -16,6 +16,11 @@
 ; filter too (docs/AUDIO_PIPELINE.md).  Audio2Oversampling=1 with
 ; Audio2Filter=1 and Audio1Filter=1 gives ESS's value back.
 ;
+; ESS's audio2_stop also sets the Audio 2 volume (7Ch) to 0, right after
+; each sound, which steps the DAC's DC offset to 0, a click.  With
+; Audio2KeepsVolume (the default) the stop leaves 7Ch as it is
+; (a2_stop_volume), and the next start writes it again.
+;
 ; (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
 ;
 ; Licensed under GPL Version 3.0
@@ -47,3 +52,13 @@ a2_mode_read:
         jz      .bypass                 ; bit 3 as it was: ESS's value
 .done:  pop     bp
         retf    4
+
+; a2_stop_volume(dev, reg, value), far pascal, in place of ESS's
+; mixer_write(dev, 7Ch, 0) at the end of audio2_stop (1:1744): with
+; Audio2KeepsVolume the Audio 2 DAC keeps its volume, so that its output's
+; DC offset doesn't step to 0 with it, a click after every sound; the next
+; start writes 7Ch again (6:2D62).  At interrupt time too, DS = DGROUP
+a2_stop_volume:
+        test    byte [es_opts],OPT_A2_VOL
+        jz      mixer_write
+        retf    6

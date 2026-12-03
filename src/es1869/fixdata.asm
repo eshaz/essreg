@@ -21,6 +21,7 @@ es_settings:
         dw es_key_fmdac, OPT_FM_DAC
         dw es_key_4x, OPT_A2_4X
         dw es_key_filter, OPT_A2_FILTER
+        dw es_key_a2vol, OPT_A2_VOL
         dw 0
 es_section:     db "ES1869.DRV", 0
 es_ini_file:    db "SYSTEM.INI", 0
@@ -32,6 +33,7 @@ es_key_fmrec:   db "FMRecordDevice", 0
 es_key_fmdac:   db "FMKeepsDAC", 0
 es_key_4x:      db "Audio2Oversampling", 0
 es_key_filter:  db "Audio2Filter", 0
+es_key_a2vol:   db "Audio2KeepsVolume", 0
 
 ; the devices' names, Audio_Base in hex and ")" follow
 a1_name:        db "ESS AudioDrive Audio 1 (", 0

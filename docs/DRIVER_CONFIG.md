@@ -690,6 +690,7 @@ Audio1Device=0
 SharedWaveOut=0
 FMRecordDevice=0
 FMKeepsDAC=0
+Audio2KeepsVolume=0
 Audio2Oversampling=1
 Audio2Filter=1
 Audio1Filter=1
@@ -845,14 +846,22 @@ key does at 1, and the sentence that begins "With 0" says what happens at 0:
 * **Audio2Filter** (default 0). Without 4x oversampling, the
   switched-capacitor filter smooths the DAC's steps (71h bit 3 clear). With
   0, the filter is bypassed (71h bit 3 set).
+* **Audio2KeepsVolume** (default 1). When Audio 2 stops, at the end of a
+  sound, at the close and at a reset, the Audio 2 DAC keeps its volume
+  (mixer 7Ch), which the next playback's start writes again. With 0, the
+  driver sets 7Ch to 0 there, as ESS's driver does, and the DAC's output,
+  whose DC offset the volume scales, steps to 0 right after the sound, which
+  can be heard as a click.
 
 With `Audio1Device=0` and `SharedWaveOut=0`, the driver answers every wave
 output message as ESS's driver does, and `SettingsTest` in
 `tests/test_a1play.py` compares the two. `Audio1Filter` and `DualPlayback`
-then have no effect. With `FMRecordDevice=0`, it answers every wave input
-message as ESS's driver does. With every key at 0, the enable, the FM
-driver's open and close and the MPU-401's take and release write the mixer
-as ESS's driver does, which `MusicDacTest` in `tests/test_fmwave.py` checks.
+then have no effect. With `Audio2KeepsVolume=0` too, it stops Audio 2 as
+ESS's driver does, which `Audio2StopTest` in `tests/test_es1869drv.py`
+compares. With `FMRecordDevice=0`, it answers every wave input message as
+ESS's driver does. With every key at 0, the enable, the FM driver's open and
+close and the MPU-401's take and release write the mixer as ESS's driver
+does, which `MusicDacTest` in `tests/test_fmwave.py` checks.
 `ESSWaveTableChip` (section 2.2) still keeps the DAC FM's even when I2S data
 comes in, since ESS's code then skips these places.
 

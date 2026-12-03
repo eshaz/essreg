@@ -63,15 +63,16 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   panel, linked by `tools/build_esfm.py` with `esfmopl3.json`.
 * `src/es1869/` holds `ES1869.DRV` (wave, mixer and aux) as NASM source,
   made by `tools/ne2asm.py` with `names.txt`. The changes are assembled with
-  `ES1869_FIX=1`: `a2mode.asm` (the Audio 2 mode), `a1wave.asm` and
-  `a1play.asm` (the Audio 1 player's wave messages, and its interrupt code
-  in fixed memory), `fmwave.asm` and `fmdac.asm` (the FM recording device:
-  its wave-in messages, and mixer 7Fh while it records, and where ESS's code
-  gives the music DAC to I2S, which `FMKeepsDAC` keeps on FM unless I2S data
-  came in), `fmkeep.asm` (dev+117h at the FM driver's close, and the Synth
-  volume), `settings.asm` (SYSTEM.INI, the Audio 2 mode after every mixer
-  reset, and dev+117h at the enable and the MPU-401 release), `fixdata.asm`
-  (their data) and `fix.inc` (constants and ESS's device fields).
+  `ES1869_FIX=1`: `a2mode.asm` (the Audio 2 mode, and its volume at a stop),
+  `a1wave.asm` and `a1play.asm` (the Audio 1 player's wave messages, and its
+  interrupt code in fixed memory), `fmwave.asm` and `fmdac.asm` (the FM
+  recording device: its wave-in messages, and mixer 7Fh while it records,
+  and where ESS's code gives the music DAC to I2S, which `FMKeepsDAC` keeps
+  on FM unless I2S data came in), `fmkeep.asm` (dev+117h at the FM driver's
+  close, and the Synth volume), `settings.asm` (SYSTEM.INI, the Audio 2 mode
+  after every mixer reset, and dev+117h at the enable and the MPU-401
+  release), `fixdata.asm` (their data) and `fix.inc` (constants and ESS's
+  device fields).
 * `driver/` holds ESS's original drivers, the reference for the
   byte-identical rebuilds, with ESS's ES1869F driver sets for Windows 3.1,
   NT 4.0, Windows 95 and OS/2 in `driver/es1869f/`, and `build/` the

@@ -2805,7 +2805,11 @@ L1_1713:
         xor_ al,al                                      ; 1740
         push ax                                         ; 1742
         push cs                                         ; 1743
+%if ES1869_FIX
+        call a2_stop_volume             ; essreg: 7Ch kept (Audio2KeepsVolume)
+%else
         call mixer_write                                ; 1744
+%endif
         mov word [si+0xe1],0x0                          ; 1747
 
 L1_174D:

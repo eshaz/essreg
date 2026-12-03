@@ -78,6 +78,7 @@ static const struct {
     {WAVE_OPT_DUAL, "DualPlayback"},
     {WAVE_OPT_FM_RECORD, "FMRecordDevice"},
     {WAVE_OPT_FM_DAC, "FMKeepsDAC"},
+    {WAVE_OPT_A2_VOL, "Audio2KeepsVolume"},
 };
 
 void wavestat_text(const struct wavestat *ws, char *out) {

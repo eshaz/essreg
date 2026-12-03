@@ -6,9 +6,10 @@
 settings that choose it, and ESS's code at its addresses.
 
 The changed code runs in a CPU emulator inside ESS's own, for ESS's driver
-and the changed one: the wave-out open (1:1148) and the end of a playback
-start (6:2DDC), against a simulated mixer, and the settings read at the
-first enable with an emulated GetPrivateProfileInt.
+and the changed one: the wave-out open (1:1148), the end of a playback
+start (6:2DDC) and the stop of Audio 2 (1:16DC), against a simulated
+mixer, and the settings read at the first enable with an emulated
+GetPrivateProfileInt.
 """
 
 import os
@@ -43,9 +44,10 @@ DEMAND = 0x80               # dev+2Bh bit 7, demand transfers
 PPINT = (1, 127)            # KERNEL.GetPrivateProfileInt
 OPT_A1_DEVICE, OPT_A1_SHARED, OPT_A1_FILTER = 0x0001, 0x0002, 0x0004
 OPT_DUAL, OPT_FM_RECORD, OPT_FM_DAC = 0x0008, 0x0010, 0x0020
+OPT_A2_VOL = 0x0040
 OPT_A2_4X, OPT_A2_FILTER, OPT_READ = 0x0100, 0x0200, 0x8000
 OPT_DEFAULT = (OPT_A1_DEVICE | OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD |
-               OPT_FM_DAC)
+               OPT_FM_DAC | OPT_A2_VOL)
 
 
 def profile_int(value):
@@ -209,6 +211,12 @@ class Drv:
         sp = self._stack([0, STUB_PARA, DEV])     # return IP, CS, dev
         self._run(1, 0x1148, sp, 0)
 
+    def audio2_stop(self):
+        """1:16DC(dev), far pascal: Audio 2 stopped, at a sound's end
+        (1:178A), the close and the reset"""
+        sp = self._stack([0, STUB_PARA, DEV])
+        self._run(1, 0x16DC, sp, 0)
+
     def playback_start_end(self, flags=DEMAND):
         """from 6:2DDC to the end of the playback start: 71h, then 78h,
         with its frame as it is there ([bp+6] dev, [bp-2] a byte)"""
@@ -333,6 +341,54 @@ class Audio2ModeTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs the unicorn module")
+class Audio2StopTest(unittest.TestCase):
+    """audio2_stop (1:16DC), where a sound ends: Audio 2 stops as in ESS's
+    driver, and with Audio2KeepsVolume its DAC keeps the volume (7Ch), so
+    that the DAC's DC offset doesn't step to 0 after the sound; with 0, 7Ch
+    gets 0 there, as ESS's driver writes it"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stock = build_es1869drv.build(False)
+        cls.fixed = build_es1869drv.build(True)
+        cls.syms = build_es1869drv.symbols(True)
+
+    def stop(self, data, opts=None):
+        d = Drv(data, self.syms if data is self.fixed else None)
+        if opts is not None:
+            d.opts = opts
+        d.w16(7, DEV + 0x1C, 1)                 # enabled
+        d.w16(7, DEV + 0xE1, 1)                 # Audio 2 plays
+        d.uc.mem_write(SEG_PARA[7] * 16 + DEV + 0x2B, b"\x08")
+        d.mixer[0x78], d.mixer[0x7A], d.mixer[0x7C] = 0x93, 0x86, 0xCC
+        d.audio2_stop()
+        return d
+
+    def test_volume_kept(self):
+        stock, fixed = self.stop(self.stock), self.stop(self.fixed)
+        self.assertEqual(stock.writes,
+                         [(0x78, 0x83), (0x78, 0), (0x7A, 0x06), (0x7C, 0)])
+        self.assertEqual(fixed.writes, stock.writes[:-1])
+        self.assertEqual(fixed.mixer[0x7C], 0xCC)
+        self.assertEqual(fixed.r16(7, DEV + 0xE1), 0)
+
+    def test_without_the_key(self):
+        for opts in (OPT_DEFAULT & ~OPT_A2_VOL, 0):
+            with self.subTest(opts=hex(opts)):
+                stock = self.stop(self.stock)
+                fixed = self.stop(self.fixed, opts)
+                self.assertEqual(fixed.writes, stock.writes)
+                self.assertEqual(fixed.mixer[0x7C], 0)
+
+    def test_idle(self):
+        # Audio 2 not playing: nothing written, as ESS's
+        d = Drv(self.fixed, self.syms)
+        d.w16(7, DEV + 0x1C, 1)
+        d.audio2_stop()
+        self.assertEqual(d.writes, [])
+
+
+@unittest.skipUnless(HAVE_UNICORN, "needs the unicorn module")
 class SettingsTest(unittest.TestCase):
     """[ES1869.DRV] read once at the first enable (es_read_config)"""
 
@@ -370,7 +426,8 @@ class SettingsTest(unittest.TestCase):
             ("ES1869.DRV", "FMRecordDevice", 1, "SYSTEM.INI"),
             ("ES1869.DRV", "FMKeepsDAC", 1, "SYSTEM.INI"),
             ("ES1869.DRV", "Audio2Oversampling", 0, "SYSTEM.INI"),
-            ("ES1869.DRV", "Audio2Filter", 0, "SYSTEM.INI")])
+            ("ES1869.DRV", "Audio2Filter", 0, "SYSTEM.INI"),
+            ("ES1869.DRV", "Audio2KeepsVolume", 1, "SYSTEM.INI")])
 
     def test_each_key(self):
         for key, bit in (("Audio2Oversampling", OPT_A2_4X),
@@ -381,13 +438,15 @@ class SettingsTest(unittest.TestCase):
                     d = self.enable({("ES1869.DRV", key): value})
                     self.assertEqual(d.opts, OPT_READ | OPT_DEFAULT |
                                      (bit if on else 0))
-        # FMKeepsDAC: on unless 0
-        for value, on in (("1", True), ("0", False), (" 2", True),
-                          ("yes", False), ("", False)):
-            with self.subTest(key="FMKeepsDAC", value=value):
-                d = self.enable({("ES1869.DRV", "FMKeepsDAC"): value})
-                self.assertEqual(d.opts, OPT_READ | OPT_DEFAULT if on
-                                 else (OPT_READ | OPT_DEFAULT) & ~OPT_FM_DAC)
+        # FMKeepsDAC and Audio2KeepsVolume: on unless 0
+        for key, bit in (("FMKeepsDAC", OPT_FM_DAC),
+                         ("Audio2KeepsVolume", OPT_A2_VOL)):
+            for value, on in (("1", True), ("0", False), (" 2", True),
+                              ("yes", False), ("", False)):
+                with self.subTest(key=key, value=value):
+                    d = self.enable({("ES1869.DRV", key): value})
+                    self.assertEqual(d.opts, OPT_READ | OPT_DEFAULT if on
+                                     else (OPT_READ | OPT_DEFAULT) & ~bit)
 
     def test_other_sections_ignored(self):
         d = self.enable({("ES1869.VXD", "Audio2Filter"): "1",
@@ -418,6 +477,7 @@ class SettingsTest(unittest.TestCase):
 HOOKS = [
     (1, 0x1158, 0x1159),    # audio2_init: 71h read through a2_mode_read
     (1, 0x115B, 0x115B),    # and or al,02h (ESS: 12h)
+    (1, 0x1745, 0x1746),    # audio2_stop's 7Ch = 0: a2_stop_volume
     (3, 0x47E2, 0x47E3),    # the device structure: the Audio 1 player after
     (3, 0x4898, 0x4899),    # hw_init: es_restore_mixer, the Audio 2 mode
     (3, 0x4B57, 0x4B58),    # the first enable: es_read_config, SYSTEM.INI

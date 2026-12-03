@@ -716,9 +716,8 @@ installs `build\ESFM.DRV`.
    `Audio2Oversampling=1`, `Audio2Filter=1` and `Audio1Filter=1`. Keep
    `RegisterAPI`, which essctl needs to read the VxD's settings. Restart
    Windows.
-   * Both pages list every change as off. The "Wave driver" line has "off:
-     Audio1Device, SharedWaveOut, DualPlayback, FMRecordDevice", and the
-     ESFM page says "ESS's bank".
+   * Both pages list every change as off: the "Wave driver" line each key
+     set to 0, and the ESFM page "ESS's bank".
    * In E2 step 2, the FM game doesn't detect FM while Media Player has it,
      as with ESS's driver.
    * In E3, F5 shows the 4x oversampling on, and in E3 step 4 the DOS game's

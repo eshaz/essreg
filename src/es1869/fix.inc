@@ -15,11 +15,12 @@ OPT_A1_FILTER   equ 0x0004      ; Audio1Filter: its filter in use
 OPT_DUAL        equ 0x0008      ; DualPlayback: 4 channels on both DACs
 OPT_FM_RECORD   equ 0x0010      ; FMRecordDevice: the FM recorded digitally
 OPT_FM_DAC      equ 0x0020      ; FMKeepsDAC: the music DAC FM's until I2S data
+OPT_A2_VOL      equ 0x0040      ; Audio2KeepsVolume: 7Ch kept at a stop
 OPT_A2_4X       equ 0x0100      ; Audio2Oversampling: ESS's 4x
 OPT_A2_FILTER   equ 0x0200      ; Audio2Filter: the filter in use
 OPT_READ        equ 0x8000      ; SYSTEM.INI was read
 OPT_DEFAULT     equ OPT_A1_DEVICE | OPT_A1_SHARED | OPT_DUAL | OPT_FM_RECORD \
-                    | OPT_FM_DAC
+                    | OPT_FM_DAC | OPT_A2_VOL
 
 ; mixer 71h, the Audio 2 mode
 A2_4X           equ 0x10        ; 4x oversampling (the filter bypassed too)
