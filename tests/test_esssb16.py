@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from test_vxdext import HAVE_UNICORN, have_nasm  # noqa: E402
 from sb16 import tc_to_v  # noqa: E402
+from needs import needs  # noqa: E402
 from sbgame import (read_all, mixer, program_dma, write,  # noqa: E402
                     dma_count, reset, unmask_dma)
 
@@ -166,6 +167,7 @@ class NoConfig(Chip):
 
 @unittest.skipUnless(have_nasm(), "needs nasm")
 class BuildTest(unittest.TestCase):
+    @needs("build/esssb16.com")
     def test_build_is_current(self):
         with open(os.path.join(ROOT, "build", "esssb16.com"), "rb") as f:
             self.assertEqual(f.read(), build()[0],

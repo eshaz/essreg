@@ -81,8 +81,17 @@ import tempfile
 import time
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from needs import (ESS_BANK, ESS_DRV, ESS_FM, ESS_VXD, FM_BANKS,  # noqa: E402
+                   WIN_MIDI, missing, needs)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FM_HZ = 49613               # esfmrec's rate (fmrec.h)
+# what essinst installs and replaces (essinst_setup)
+ESSINST = (ESS_DRV, ESS_VXD, ESS_FM, "build/ES1869.DRV", "build/ES1869.VXD",
+           "build/ESFM.DRV", "build/ESFMOPL3.DRV", "build/ESFMCFG.DLL",
+           "build/BANKS")
 OW2 = os.environ.get("OW2", "")
 
 
@@ -116,7 +125,8 @@ class WineTest(unittest.TestCase):
         os.makedirs(os.path.join(work, "INST"))
         shutil.copy(os.path.join(ROOT, "out", "ow2", "essinst.exe"),
                     os.path.join(work, "INST"))
-        shutil.copy(os.path.join(ROOT, "driver", "ESFM.DRV"), work)
+        if not missing(ESS_FM):         # for drvhold (test_esfm_live_load)
+            shutil.copy(os.path.join(ROOT, "driver", "ESFM.DRV"), work)
         env = dict(os.environ, WATCOM=OW2, INCLUDE=os.path.join(OW2, "h"),
                    PATH=os.path.join(OW2, "binl64") + ":" + os.environ["PATH"])
         subprocess.run(["wcc", os.path.join(ROOT, "tests", "host", "drvhold.c"),
@@ -253,6 +263,7 @@ class WineTest(unittest.TestCase):
         self.assertIn("/i2s=off: FM has the music DAC now", log)
         self.assertIn("/i2s=on: ESS's driver gives the music DAC to I2S", log)
 
+    @needs(ESS_FM, *FM_BANKS)
     def test_esfm_live_load(self):
         bank = bytearray(read(os.path.join(ROOT, "esfm_patch_banks",
                                            "bnk_com_better_square_wave.bin")))
@@ -297,6 +308,7 @@ class WineTest(unittest.TestCase):
             build_esfm.build(True, fixed, workdir=self.link)
         return fixed
 
+    @needs(*FM_BANKS)
     def test_esfm_bank_file(self):
         bank = bytearray(read(os.path.join(ROOT, "esfm_patch_banks",
                                            "bnk_com.bin")))
@@ -330,6 +342,7 @@ class WineTest(unittest.TestCase):
             with open(ini, "wb") as f:
                 f.write(saved)
 
+    @needs(*FM_BANKS)
     def test_esfm_profile_names_bank_file(self):
         bank = read(os.path.join(ROOT, "esfm_patch_banks",
                                  "bnk_com_better_square_wave.bin"))
@@ -355,6 +368,7 @@ class WineTest(unittest.TestCase):
             with open(ini, "wb") as f:
                 f.write(saved)
 
+    @needs(ESS_FM, *FM_BANKS)
     def test_esfm_voices_in_dump(self):
         text = self.driver_dump(os.path.join(ROOT, "driver", "ESFM.DRV"))
         self.assertIn("ESFM.DRV", text)
@@ -375,6 +389,7 @@ class WineTest(unittest.TestCase):
                       text)
         self.assertEqual(text.count("  free"), 18)
 
+    @needs(*FM_BANKS)
     def test_esfm_settings_from_system_ini(self):
         # KERNEL's GetPrivateProfileInt at DRV_ENABLE, and ESS's bank
         # (resource 1235) with BetterSquareWave=0
@@ -395,6 +410,7 @@ class WineTest(unittest.TestCase):
             with open(ini, "wb") as f:
                 f.write(saved)
 
+    @needs(ESS_DRV, "build/ES1869.DRV")
     def test_wave_driver_in_dump(self):
         # the Device information lines: none loaded, then ESS's and the
         # rebuilt ES1869.DRV, loaded by drvhold without DRV_LOAD
@@ -884,6 +900,7 @@ class WineTest(unittest.TestCase):
         self.assertIn("A bad command line", read(self.path("W7.LOG")).decode())
         self.assertFalse(os.path.exists(self.path("ONCE2.BAT")))
 
+    @needs(WIN_MIDI, "build/GMCHECK.MID")
     def test_esswchk_song(self):
         """the song next to esswchk, One Stop of Windows XP: /sim plays it
         through both devices, as short messages and as a midiStream, each
@@ -983,6 +1000,7 @@ class WineTest(unittest.TestCase):
              "(220)")])
         self.assertEqual(res["opl.list"][0][0], "SKIP")
 
+    @needs("build/ESFMOPL3.DRV")
     def test_esswchk_opl3_list(self):
         """Opl3Device=2: the report lists the card's MIDI drivers, and
         opl.list says what Windows made of ESFMOPL3.DRV's entry"""
@@ -1045,6 +1063,7 @@ class WineTest(unittest.TestCase):
             "ESFM.DRV isn't the fixed one; 0 MIDI devices called OPL3 FM "
             "Synthesis"))
 
+    @needs(WIN_MIDI)
     def test_esswchk_stopped(self):
         """Escape in esswchk's window doesn't stop a run, the Stop button
         and the close box do: the summary and the log, ESSWCHK.LOG next to
@@ -1181,6 +1200,7 @@ class WineTest(unittest.TestCase):
     def essinst_log(self):
         return read(self.find(self.windows(), "ESSINST.LOG")).decode()
 
+    @needs(*ESSINST)
     def test_essinst(self):
         self.essinst_setup()
         system = self.windows("system")
@@ -1253,6 +1273,7 @@ class WineTest(unittest.TestCase):
         self.reg("add", root + "\\" + self.MAPPER, "/v", value, "/d", name,
                  "/f")
 
+    @needs(*ESSINST)
     def test_essinst_preferred_devices(self):
         # Windows keeps its preferred devices by name, and the rebuilt
         # ES1869.DRV names device 0 after its DAC
@@ -1481,6 +1502,7 @@ class WineTest(unittest.TestCase):
                 seen[name] = rest
         return seen
 
+    @needs(ESS_BANK)
     def test_bank_box(self):
         """ESFMCFG.DLL's box, which the Settings button of either MIDI
         driver opens: each list has the driver's own bank and the files of
@@ -1515,6 +1537,7 @@ class WineTest(unittest.TestCase):
         self.assertIsNone(self.ini_value("ESFM.DRV", "Bank"))
         self.assertIsNone(self.ini_value("ESFM.DRV", "Opl3Bank"))
 
+    @needs(ESS_BANK)
     def test_bank_box_settings(self):
         """a key that names a file elsewhere is in the list by its path;
         BetterSquareWave=0 names ESS's bank the driver's own, and with
@@ -1545,6 +1568,7 @@ class WineTest(unittest.TestCase):
                 f.write(saved)
         self.addCleanup(back)
 
+    @needs(*ESSINST)
     def test_essinst_midi_list(self):
         # the OPL3 device's driver among the card's MIDI drivers, with its
         # entry in the MIDI list, in place of an earlier essinst's copy of
@@ -1655,6 +1679,7 @@ class WineTest(unittest.TestCase):
         self.assertEqual(self.mapper("HKCU"), "ESFM Synthesis (220)")
         self.assertEqual(self.mapper(r"HKU\.DEFAULT"), "esfm.drv<0018>")
 
+    @needs(*ESSINST)
     def test_essinst_no_card_driver(self):
         # no driver of the card's install: the OPL3 device stays ESFM.DRV's
         # device 1, and nothing goes in
@@ -1670,6 +1695,7 @@ class WineTest(unittest.TestCase):
         self.assertIsNone(self.find(self.windows("system"), "ESFMOPL3.DRV"))
         self.assertIsNone(self.opl3_device())
 
+    @needs(*ESSINST)
     def test_essinst_other_driver(self):
         # another ESFM.DRV in place: nothing is written at all
         self.essinst_setup()

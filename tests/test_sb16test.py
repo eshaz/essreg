@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_vxdext import HAVE_UNICORN, have_nasm  # noqa: E402
 from sbgame import ModelCard  # noqa: E402
+from needs import needs  # noqa: E402
 
 if HAVE_UNICORN:
     from sbfronts import TSRCard, VxDCard  # noqa: E402
@@ -736,6 +737,7 @@ class Person:
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+@needs("build/sb16test.exe")
 class ExeModelTest(unittest.TestCase):
     """build/sb16test.exe on the model of a Sound Blaster 16"""
 
@@ -782,6 +784,7 @@ class ExeModelTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+@needs("build/sb16test.exe")
 class ExeBlasterTest(unittest.TestCase):
     """BLASTER read field by field, past the first: another 8-bit channel,
     and an H equal to the D, which leaves 16-bit sound on the 8-bit
@@ -828,6 +831,7 @@ class ExeBlasterTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_UNICORN and have_nasm(), "needs nasm and unicorn")
+@needs("build/sb16test.exe")
 class ExeEmmSwitchTest(unittest.TestCase):
     """build/sb16test.exe /H:5 on esssb16 under EMM386, loaded with
     BLASTER's H1 and given DMA 5 by /H on the copy in memory (mixer 81h),
@@ -853,6 +857,7 @@ class ExeEmmSwitchTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_UNICORN and have_nasm(), "needs nasm and unicorn")
+@needs("build/sb16test.exe")
 class ExeTSRTest(unittest.TestCase):
     """build/sb16test.exe on esssb16.com, which it finds resident"""
 
@@ -896,6 +901,7 @@ class ExeTSRTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+@needs("build/sb16test.exe")
 class ExePersonTest(unittest.TestCase):
     """build/sb16test.exe with a person: the listening checks' questions
     and answers, Esc, and the restore file of a run that didn't finish"""

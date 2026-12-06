@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import gmcheck  # noqa: E402
 import midiref  # noqa: E402
 from midiref import Reference, att, read_smf, GM_ON, GS_RESET, XG_ON  # noqa
+from needs import WIN_MIDI, needs, reason  # noqa: E402
 
 try:
     from esfmemu import ESFMEmu, SEG_PARA, DRV_ENABLE
@@ -52,6 +53,15 @@ except ImportError:
 
 DRV = os.path.join(ROOT, "build", "ESFM.DRV")
 MIDI = os.path.join(ROOT, "third_party", "windows_midi")
+
+
+def setUpModule():
+    # every device runs build/ESFM.DRV, which tools/build_esfm.py makes
+    why = reason("build/ESFM.DRV")
+    if why:
+        raise unittest.SkipTest(why)
+
+
 SECONDS = None if os.environ.get("ESSREG_MIDI_FULL") == "1" else 30.0
 
 # the songs that hold an extended and a base-level arrangement
@@ -180,6 +190,7 @@ class Device:
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs the unicorn module")
+@needs(WIN_MIDI, "build/GMCHECK.MID")
 class SongTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

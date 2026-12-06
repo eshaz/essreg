@@ -58,6 +58,16 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import build_esfm  # noqa: E402
 import gmcheck  # noqa: E402
 from retools.ne import NEFile  # noqa: E402
+from needs import ESS_FM, FM_BANKS, missing, needs, reason  # noqa: E402
+
+
+def setUpModule():
+    # both builds of ESFM.DRV link ESS's bank, and the fixed one the
+    # square-wave bank too
+    why = reason(*FM_BANKS)
+    if why:
+        raise unittest.SkipTest(why)
+
 
 try:
     import esfmemu
@@ -91,24 +101,30 @@ class RebuildTest(unittest.TestCase):
     def setUpClass(cls):
         b = builds()
         cls.stock, cls.fixed = b["stock"], b["fixed"]
-        with open(build_esfm.ORIGINAL, "rb") as f:
-            cls.orig = f.read()
+        cls.orig = None
+        if not missing(ESS_FM):
+            with open(build_esfm.ORIGINAL, "rb") as f:
+                cls.orig = f.read()
 
+    @needs(ESS_FM)
     def test_stock_identical(self):
         self.assertEqual(self.stock, self.orig)
 
+    @needs("build/ESFM.DRV")
     def test_build_is_current(self):
         with open(os.path.join(ROOT, "build", "ESFM.DRV"), "rb") as f:
             self.assertEqual(f.read(), self.fixed,
                              "build/ESFM.DRV is out of date: run "
                              "tools/build_esfm.py")
 
+    @needs("build/ESFMOPL3.DRV")
     def test_opl3_driver_is_current(self):
         with open(os.path.join(ROOT, "build", "ESFMOPL3.DRV"), "rb") as f:
             self.assertEqual(f.read(), builds()["opl3"],
                              "build/ESFMOPL3.DRV is out of date: run "
                              "tools/build_esfm.py")
 
+    @needs("build/BANKS", "esfm_patch_banks/bnk_NT4.bin", *FM_BANKS)
     def test_banks_folder(self):
         # the banks that essinst puts in SYSTEM\\ESFMBANK, where the box of
         # the patch banks lists them: esfm_patch_banks under short names
@@ -133,6 +149,7 @@ class RebuildTest(unittest.TestCase):
         self.assertFalse(code.flags & 0x0011)          # code, fixed
         self.assertEqual(data.flags & 0x0011, 0x0001)  # data, fixed
 
+    @needs(ESS_FM)
     def test_fixed_driver(self):
         ne, orig = NEFile(self.fixed), NEFile(self.orig)
         self.assertEqual(ne.module_name, "ESFM")
@@ -922,6 +939,7 @@ class GMTest(unittest.TestCase):
 
     # -- build/GMCHECK.MID ---------------------------------------------------
 
+    @needs("build/GMCHECK.MID")
     def test_gmcheck_is_current(self):
         with open(gmcheck.OUT, "rb") as f:
             self.assertEqual(f.read(), gmcheck.smf(gmcheck.events()),

@@ -21,8 +21,10 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import hdpmifix  # noqa: E402
+from needs import HDPMI, reason  # noqa: E402
 
 try:
     from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE, UC_HOOK_INTR
@@ -37,6 +39,15 @@ except ImportError:
     HAVE_UNICORN = False
 
 TOOL = os.path.join(ROOT, "tools", "hdpmifix.py")
+
+
+def setUpModule():
+    # HDPMI32i as third_party/hdpmi32i keeps it, fixed
+    why = reason(HDPMI, "third_party/hdpmi32i/README.md")
+    if why:
+        raise unittest.SkipTest(why)
+
+
 EXE = os.path.join(ROOT, "third_party", "hdpmi32i", "HDPMI32i.EXE")
 README = os.path.join(ROOT, "third_party", "hdpmi32i", "README.md")
 FIXED_SHA256 = ("9c76879685a84649c8bd2e835c015153"

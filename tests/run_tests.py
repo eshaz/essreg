@@ -25,6 +25,10 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from needs import ESS_BANK, ESS_DRV, ESS_FM, ESS_VXD, reason  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = os.path.join(ROOT, "tests", "host")
 SRC = os.path.join(ROOT, "src")
@@ -70,16 +74,25 @@ def c_tests(tmp):
               [os.path.join(ROOT, "driver", "ESFM.DRV"),
                os.path.join(ROOT, "esfm_patch_banks", "bnk_com.bin"),
                esfm_work,
-               os.path.join(ROOT, "third_party", "genmidi", "GENMIDI.lmp")]),
+               os.path.join(ROOT, "third_party", "genmidi", "GENMIDI.lmp")],
+              (ESS_FM, ESS_BANK)),
              ("t_s3dmeas", src("s3dmeas.c", "s3dsim.c"), []),
              ("t_fmrec", src("fmrec.c"), []),
              ("t_tears", src("tears.c"), []),
              ("t_wchk", src("wchk.c", "tears.c"), []),
              ("t_wavestat", src("wavestat.c"),
               [os.path.join(ROOT, "driver", "ES1869.DRV"),
-               os.path.join(ROOT, "build", "ES1869.DRV")]),
-             ("t_drvinst", src("drvinst.c"), [ROOT, inst_work])]
-    for name, sources, args in tests:
+               os.path.join(ROOT, "build", "ES1869.DRV")],
+              (ESS_DRV, "build/ES1869.DRV")),
+             ("t_drvinst", src("drvinst.c"), [ROOT, inst_work],
+              (ESS_DRV, ESS_VXD, ESS_FM, "driver/OEMSETUP.INF",
+               "build/ES1869.DRV", "build/ES1869.VXD", "build/ESFM.DRV"))]
+    for test in tests:
+        name, sources, args = test[:3]
+        why = reason(*test[3]) if len(test) > 3 else None
+        if why:
+            print("%s: skipped, %s" % (name, why))
+            continue
         exe = os.path.join(tmp, name)
         cc(exe, [os.path.join(HOST, name + ".c")] + sources, libs=["-lm"])
         code, out, err = run([exe] + args)
@@ -95,6 +108,12 @@ def c_tests(tmp):
     failures += code != 0
 
     # trace essreg's original regs.c and the refactored one on esshw
+    if subprocess.run(["git", "-C", ROOT, "cat-file", "-e",
+                       BASELINE + "^{commit}"],
+                      capture_output=True).returncode:
+        print("t_trace: skipped, needs essreg's commit %s, which this "
+              "tree's history hasn't got" % BASELINE)
+        return failures
     old = os.path.join(tmp, "old")
     os.makedirs(old, exist_ok=True)
     for name in ("regs.c", "regs.h", "debug.h"):

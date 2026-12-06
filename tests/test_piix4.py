@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from pcicfg import PciBus, laptop, no_pci, piix4, via  # noqa: E402
 from test_vxdext import HAVE_UNICORN  # noqa: E402
+from needs import needs  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
@@ -166,6 +167,7 @@ class Piix4Test(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+@needs("build/essreg.exe")
 class EssregTest(unittest.TestCase):
     """essreg tf: the bridge's line and Audio 1's channel (PnP 74h, DMA 1
     on the chip model), and tf=0 or tf=1 at the DOS prompt only"""

@@ -16,8 +16,10 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from retools.ne import NEFile  # noqa: E402
+from needs import ESS_FM, FM_BANKS, needs  # noqa: E402
 
 DRV = os.path.join(ROOT, "driver", "ESFM.DRV")
 BANK = os.path.join(ROOT, "esfm_patch_banks", "bnk_com.bin")
@@ -41,6 +43,7 @@ def bigger_bank():
 
 
 @unittest.skipUnless(shutil.which("gcc"), "needs gcc")
+@needs(ESS_FM, *FM_BANKS)
 class EsfmpatTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

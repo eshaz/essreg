@@ -15,10 +15,19 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from retools.le import read_le  # noqa: E402
+from needs import ESS_VXD, reason  # noqa: E402
 
 VXD = os.path.join(ROOT, "driver", "ES1869.VXD")
+
+
+def setUpModule():
+    # ESS's VxD, which the LE reader reads and the rebuild reproduces
+    why = reason(ESS_VXD)
+    if why:
+        raise unittest.SkipTest(why)
 
 
 def have_nasm():

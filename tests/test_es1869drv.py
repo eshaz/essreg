@@ -19,9 +19,11 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import build_es1869drv  # noqa: E402
 from retools.ne import NEFile  # noqa: E402
+from needs import ESS_DRV, needs  # noqa: E402
 
 try:
     from unicorn import (Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_INSN,
@@ -530,12 +532,14 @@ def site_bytes(rtype):
 
 
 class BuildTest(unittest.TestCase):
+    @needs("build/ES1869.DRV")
     def test_build_is_current(self):
         with open(os.path.join(ROOT, "build", "ES1869.DRV"), "rb") as f:
             self.assertEqual(f.read(), build_es1869drv.build(True),
                              "build/ES1869.DRV is out of date: run "
                              "tools/build_es1869drv.py")
 
+    @needs(ESS_DRV)
     def test_stock_is_ess_driver(self):
         self.assertEqual(build_es1869drv.build(False),
                          build_es1869drv.original())

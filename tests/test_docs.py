@@ -10,6 +10,10 @@ import subprocess
 import sys
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from needs import left_out  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -97,7 +101,8 @@ class DocsTest(unittest.TestCase):
                                                      name)) if name else path
                 where = "%s: %s" % (os.path.relpath(path, ROOT), target)
                 if not os.path.exists(dest):
-                    bad.append(where + " (missing)")
+                    if not left_out(dest):
+                        bad.append(where + " (missing)")
                 elif frag and frag not in anchors(dest):
                     bad.append(where + " (no such heading)")
         self.assertEqual(bad, [])

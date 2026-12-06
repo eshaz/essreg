@@ -18,10 +18,23 @@ usage: python3 -m unittest tests.test_esscheck
 
 import os
 import re
+import sys
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from needs import HDPMI, missing, needs, reason  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BAT = os.path.join(ROOT, "build", "ESSCHECK.BAT")
+
+
+def setUpModule():
+    why = reason("build/ESSCHECK.BAT")
+    if why:
+        raise unittest.SkipTest(why)
+
+
 NT_ONLY = (r"\bSETLOCAL\b", r"\bENDLOCAL\b", r"\bPUSHD\b", r"\bPOPD\b",
            r"\bCALL\s+:", r"%~", r"%CD%", r"\bIF\s+/I\b", r"\bIF\s+DEFINED\b",
            r"\bFOR\s+/[FDRL]\b", r"\bEXIT\s+/B\b", r"\bGOTO\s+:EOF\b",
@@ -113,8 +126,10 @@ class BatchChecks:
                 name, args = m.group(1).upper(), m.group(3).split()
                 seen.add(name)
                 if name == "HDPMI32I":
-                    self.assertTrue(os.path.exists(os.path.join(
-                        ROOT, "third_party", "hdpmi32i", "HDPMI32i.EXE")))
+                    if not missing(HDPMI):      # a tree may leave it out
+                        self.assertTrue(os.path.exists(os.path.join(
+                            ROOT, "third_party", "hdpmi32i",
+                            "HDPMI32i.EXE")))
                     continue
                 ext = {"ESSSB16": ".com"}.get(name, ".exe")
                 self.assertTrue(os.path.exists(os.path.join(
@@ -145,6 +160,7 @@ class BatchChecks:
                 self.assertIsNone(re.search(r"[<>|]", s), s)
 
 
+@needs("build/TYPEF.BAT")
 class TypefBatchTest(BatchChecks, unittest.TestCase):
     """TYPEF.BAT, the typef group from a DOS started straight from the
     boot menu: every case of the group, /K so that a run after a power

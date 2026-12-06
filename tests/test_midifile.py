@@ -25,6 +25,7 @@ SRC = os.path.join(ROOT, "src")
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 import midiref  # noqa: E402
+from needs import WIN_MIDI, needs  # noqa: E402
 
 u16, ul = ctypes.c_ushort, ctypes.c_ulong      # esstypes.h's u16 and u32
 MF_MSG, MF_TEMPO, MF_SYSEX, MF_RAW = range(4)
@@ -140,6 +141,7 @@ class MidiFileTest(unittest.TestCase):
         self.assertGreater(len(files), 20)
         return files
 
+    @needs(WIN_MIDI)
     def test_songs_as_the_reference_reads_them(self):
         for path in self.songs():
             with self.subTest(os.path.basename(path)):
@@ -170,6 +172,7 @@ class MidiFileTest(unittest.TestCase):
                 self.assertEqual(song.tracks, struct.unpack(">H",
                                                             body[10:12])[0])
 
+    @needs(WIN_MIDI)
     def test_one_stop(self):
         path = os.path.join(ROOT, "third_party", "windows_midi", "winxp",
                             "202 - One Stop.mid")
@@ -214,6 +217,7 @@ class MidiFileTest(unittest.TestCase):
         self.assertEqual([e.ms for e in events], [0, 1000, 2000])
         self.assertEqual(song.ms, 2000)
 
+    @needs(WIN_MIDI)
     def test_track_ends(self):
         path = os.path.join(ROOT, "third_party", "windows_midi", "winxp",
                             "202 - One Stop.mid")
