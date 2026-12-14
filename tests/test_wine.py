@@ -172,13 +172,13 @@ class WineTest(unittest.TestCase):
         time.sleep(1.5)
         # a server of its own, so it never inherits a test's file size limit
         os.makedirs(cls.env["WINEPREFIX"])
-        subprocess.run(["wineserver", "-p"], env=cls.env, timeout=60)
+        subprocess.run([wineserver(), "-p"], env=cls.env, timeout=60)
         subprocess.run(["wineboot", "-i"], env=cls.env, timeout=300,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     @classmethod
     def tearDownClass(cls):
-        subprocess.run(["wineserver", "-k"], env=cls.env)
+        subprocess.run([wineserver(), "-k"], env=cls.env)
         cls.xvfb.kill()
         os.unlink(cls.link)
         cls.tmp.cleanup()
