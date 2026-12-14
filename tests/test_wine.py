@@ -1800,6 +1800,7 @@ class HelperTest(unittest.TestCase):
             # red, green, blue and black, as COLORREFs (0x00BBGGRR)
             self.assertEqual(r["screen"], "0000ff 00ff00 ff0000 000000")
             self.assertEqual(r["oversize"], "00000008")    # E3D_CLOSED
+            self.assertEqual(r["times"], "1 1")         # one blit counted
             self.assertEqual(r["tick"], "0")
             self.assertTrue(18 <= int(r["ticks"]) <= 27, r["ticks"])
             self.assertEqual(r["closed"], "00000008")

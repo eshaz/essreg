@@ -2,8 +2,8 @@
  * ddcall drives ESS3DDD.DLL, ess3d's 32-bit helper, as the 16-bit panel
  * does, for tests/test_wine.py: a window, DirectDraw opened on it, four
  * colors, a scope of 92 by 92 pixels in quadrants blitted at 4, 50 of the
- * window, the four quadrants read back from the screen, and the tick
- * counted for a second.
+ * window, the four quadrants read back from the screen, the blit's times,
+ * and the tick counted for a second.
  *
  * Usage:
  *   `ddcall`, in the folder of ESS3DDD.DLL; it prints what it found
@@ -25,6 +25,7 @@
 #define TICK (WM_USER + 0x40)
 
 typedef DWORD(WINAPI *F0)(void);
+typedef DWORD(WINAPI *F1)(DWORD);
 typedef DWORD(WINAPI *F2)(DWORD, DWORD);
 typedef DWORD(WINAPI *F3)(DWORD, DWORD, DWORD);
 typedef DWORD(WINAPI *F6)(DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
@@ -59,6 +60,8 @@ int main(void) {
   static BYTE pix[92 * 92];
   HMODULE h = LoadLibrary("ESS3DDD.DLL");
   F0 depth, close_dd;
+  F1 times;
+  DWORD t[5];
   F2 colors;
   F3 open_dd, tick;
   F6 blit;
@@ -79,7 +82,9 @@ int main(void) {
   close_dd = (F0)GetProcAddress(h, "E3dClose");
   tick = (F3)GetProcAddress(h, "E3dTick");
   ack = (F0)GetProcAddress(h, "E3dAck");
-  if (!open_dd || !depth || !colors || !blit || !close_dd || !tick || !ack) {
+  times = (F1)GetProcAddress(h, "E3dTimes");
+  if (!open_dd || !depth || !colors || !blit || !close_dd || !tick || !ack ||
+      !times) {
     printf("exports missing\n");
     return 1;
   }
@@ -105,6 +110,8 @@ int main(void) {
          GetPixel(dc, 184, 230));
   ReleaseDC(0, dc);
   printf("oversize %08lx\n", blit((DWORD)pix, 92, 93, 92, 4, 50));
+  r = times((DWORD)t);
+  printf("times %lu %lu\n", r, t[0]);
   printf("tick %lu\n", tick((DWORD)w, TICK, 40));
   pump(1000);
   tick(0, 0, 0);

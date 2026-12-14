@@ -35,9 +35,13 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   `ess3dw.c`, the Windows side of `ess3d.exe`, which sets the 3-D effect
   from the command line for keys. `ess3dtr.c` is ess3d's tray icon, whose
   icons come from `tools/ess3dico.py`, `ess3dpw.c` the window of its panel,
-  and `ess3dms.c` its measurement of the 3-D effect, played on Audio 2 and
-  recorded from record source 7. `esfmrec.c` records the FM digitally to a
-  WAV file, and `essinst.c` installs the rebuilt drivers and restarts
+  `ess3dgx.c` its way to the panel's two helpers, `ess3ddd.c`
+  (`ESS3DDD.DLL`, 32-bit through the generic thunks: the scope blitted with
+  DirectDraw, with `DirectDraw=1` in `ESS3D.INI`) and `ess3dtk.c`
+  (`ESS3DTK.DLL`, 16-bit: a multimedia timer's tick, its code and data
+  fixed), and `ess3dms.c` its measurement of the 3-D effect, played on Audio
+  2 and recorded from record source 7. `esfmrec.c` records the FM digitally
+  to a WAV file, and `essinst.c` installs the rebuilt drivers and restarts
   Windows. `esswchk.c` checks the drivers' fixes on the card in Windows 98,
   which ESSCHECK starts through the StartUp folder; without options it runs
   the whole check from Windows, essinst and then ExitWindowsExec into
@@ -366,11 +370,12 @@ tools/wineshot.sh run ess3d.exe /sim tray
 * **Committed binaries.** After changing their sources, rebuild
   `build/ESFM.DRV` (with `build/ESFMOPL3.DRV`), `build/ES1869.VXD`,
   `build/ES1869.DRV` or `build/esssb16.com`, and copy the changed programs
-  from `out/ow2/` to `build/`, `essprobe.exe`, `esswchk.exe` and
-  `esfmcfg.dll` (as `ESFMCFG.DLL`) among them. `test_build_is_current`
-  checks `ESFM.DRV` and `ES1869.DRV`, `test_opl3_driver_is_current`
-  `ESFMOPL3.DRV`, and `test_banks_folder` that `build/BANKS` holds
-  `esfm_patch_banks` under the names essinst installs.
+  from `out/ow2/` to `build/`, `essprobe.exe`, `esswchk.exe`, `esfmcfg.dll`
+  (as `ESFMCFG.DLL`), `ess3ddd.dll` and `ess3dtk.dll` (as `ESS3DDD.DLL` and
+  `ESS3DTK.DLL`) among them. `test_build_is_current` checks `ESFM.DRV` and
+  `ES1869.DRV`, `test_opl3_driver_is_current` `ESFMOPL3.DRV`, and
+  `test_banks_folder` that `build/BANKS` holds `esfm_patch_banks` under the
+  names essinst installs.
 * **ESFM_FIX code:**
   * A label at a relocation site is a `..@` name, so that it doesn't end
     NASM's local label scope.
@@ -472,18 +477,21 @@ tools/wineshot.sh run ess3d.exe /sim tray
 * **The output stream** (`src/s3dstrm.c`, the panel's STREAM). A back end
   reads it only while the panel shows and STREAM is on: 5Ch with bit 5 set
   and bit 6 (the hold, which also freezes the limit's input) clear, then a
-  read of 5Ch and four of 5Eh a sample, each register through the driver
-  (winio's bracket in Windows, only where `winio_can_poll()`, the hwdep in
-  Linux), and 5Ch put back after each burst, so that other readers of 5Eh,
-  the tray's included, find the gain counter. The port latches nothing: a
-  word comes from the conversion current as it is read, so keep the reads of
-  a sample together. The kernels' C versions say what they give, and the MMX
-  ones give it bit for bit: `tests/test_s3dmmx.py` runs `src/win/s3dmmx.asm`
-  in a 16-bit emulator and GCC's intrinsics against the C, and `t_s3dstrm`
-  the meters. A kernel's sums stay exact in 32 bits for `S3DS_MAX` samples,
-  and the asm keeps BP, SI, DI, DS and the 32-bit registers' upper halves
-  and ends with EMMS. The simulated output (`panel_sim`) is the same in
-  every build, so that a shot of `/sim` or `--sim` matches the host's.
+  read of 5Ch and four of 5Eh a sample, and 5Ch put back after each burst:
+  in one call where the driver has one (ES1869.VXD's 0410, which paces each
+  sample on 5Ch bit 7, the processor's clock, and the ioctl proposed for
+  snd-es1869), else each register through the driver (winio's bracket in
+  Windows, only where `winio_can_poll()`, the hwdep in Linux), so that other
+  readers of 5Eh, the tray's included, find the gain counter. The port
+  latches nothing: a word comes from the conversion current as it is read,
+  so keep the reads of a sample together. The kernels' C versions say what
+  they give, and the MMX ones give it bit for bit: `tests/test_s3dmmx.py`
+  runs `src/win/s3dmmx.asm` in a 16-bit emulator and GCC's intrinsics
+  against the C, and `t_s3dstrm` the meters. A kernel's sums stay exact in
+  32 bits for `S3DS_MAX` samples, and the asm keeps BP, SI, DI, DS and the
+  32-bit registers' upper halves and ends with EMMS. The simulated output
+  (`panel_sim`) is the same in every build, so that a shot of `/sim` or
+  `--sim` matches the host's.
 * **The 3-D panel** (`src/ui`). It has no floating point, no system call and
   no timer: it draws what `panel_dirty()` names in bands, with at most 64
   colors, each exact in RGB565, so that Windows' 8-bit DIB and the Linux

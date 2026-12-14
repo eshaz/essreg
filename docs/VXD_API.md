@@ -369,8 +369,9 @@ The functions have these inputs and outputs:
   200 reads of 5Ch gives up, and the rest of the samples follow without
   waiting. Each sample's reads, with its wait, run with interrupts off, for
   about 50 us at most, and the function puts back the mixer index and 5Ch's
-  bits 6-0. Reading the output changes nothing in the sound. Version 1.31
-  and earlier answer with CF set.
+  bits 6 and 5, keeping its bits 4-0 as they are at the end, so that another
+  caller's write of them between two samples stays. Reading the output
+  changes nothing in the sound. Version 1.31 and earlier answer with CF set.
 
 The controller registers (0403, 0404) are reached through the DSP's command
 channel. Both functions first wait until the DSP is idle, for up to 2000h

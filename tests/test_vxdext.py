@@ -398,6 +398,22 @@ class ExtensionTest(VxDBuilds, unittest.TestCase):
         self.assertLess(self.us, 200 * 2 + 64 * 12)
         self.assertEqual(len(port.reads), 256)
 
+    def test_stream_keeps_another_write(self):
+        """5Ch's bits 4:0 written by another caller between two samples
+        stay, and bits 6:5 come back as they were"""
+        import vxdemu
+        m, hw = self.emu()
+        hw.s3d = port = vxdemu.S3DPort(hw.clock)
+        hw.mixer[0x5C] = 0x45                    # hold set, bits 4:0 05h
+
+        def poke(n):
+            if n == 40:                          # mid-burst: bits 4:0 to 0Ah
+                hw.mixer[0x5C] = (hw.mixer[0x5C] & 0x60) | 0x0A
+        port.poke = poke
+        out, cf = self.api(m, 0x0410, EBX=32, EAX=0, ES=0x1234, EDI=0x10)
+        self.assertFalse(cf)
+        self.assertEqual(hw.mixer[0x5C], 0x4A)
+
     def test_stream_checks(self):
         """BX from 1 to 256, and a buffer of 4 bytes a sample inside the
         segment"""

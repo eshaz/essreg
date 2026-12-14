@@ -175,12 +175,12 @@ ES1869 (`src/simhw.c`). They test:
 
 ### With Open Watcom v2
 
-When `OW2=/path/to/open-watcom` points to Open Watcom v2, the tests also run
+With `OW2=/path/to/open-watcom` (Open Watcom v2), the tests also run
 essctl's 16-bit VxD call thunk in a CPU emulator. They build every program
 and check the NE headers of `essctl.exe`, `ess3d.exe` and `esfmrec.exe` for
 Windows 4.0, one data segment, discardable code, and the imports, exports
-and resources, and the PE header of `ess3ddd.dll`, which needs Open Watcom's
-32-bit libraries (`test_ow2build`).
+and resources, `ess3dtk.dll`'s fixed segments, and `ess3ddd.dll`'s PE
+header, which needs Watcom's 32-bit libraries (`test_ow2build`).
 
 To compile everything with Open Watcom on Linux, run:
 

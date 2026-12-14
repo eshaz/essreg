@@ -4,6 +4,7 @@ project : esfmpat.exe .SYMBOLIC
 project : essctl.exe .SYMBOLIC
 project : ess3d.exe .SYMBOLIC
 project : ess3ddd.dll .SYMBOLIC
+project : ess3dtk.dll .SYMBOLIC
 project : esfmrec.exe .SYMBOLIC
 project : essinst.exe .SYMBOLIC
 project : sb16test.exe .SYMBOLIC

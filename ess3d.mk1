@@ -33,11 +33,27 @@ w_ess3dgx.obj : src\win\ess3dgx.c .AUTODEPEND
 d_ess3ddd.obj : src\win\ess3ddd.c .AUTODEPEND
  *wcc386 src\win\ess3ddd.c -bt=nt -bd -zq -os -s -wx -we -i="$(%watcom)/h;$(%watcom)/h/nt" -fo=d_ess3ddd.obj
 
+# ESS3DTK.DLL, the panel's tick (16-bit DLL): MMSYSTEM calls a timer's
+# callback at interrupt time, so its code and data are fixed, and it has no
+# stack checks, as the stack is anyone's then
+k_ess3dtk.obj : src\win\ess3dtk.c .AUTODEPEND
+ *wcc src\win\ess3dtk.c $(WIN_CFLAGS) -bd -zu -s -fo=k_ess3dtk.obj
+
+ess3dtk.dll : k_ess3dtk.obj nestamp.exe .AUTODEPEND
+ @%write ess3dtk.lk1 FIL k_ess3dtk.obj
+ @%append ess3dtk.lk1 LIBR mmsystem.lib
+ @%append ess3dtk.lk1 SEGMENT TYPE CODE FIXED PRELOAD
+ @%append ess3dtk.lk1 SEGMENT TYPE DATA FIXED PRELOAD
+ @%append ess3dtk.lk1 OPTION DESCRIPTION 'ES1869 3-D panel tick'
+ *wlink name ess3dtk.dll sys windows_dll op m op maxe=10 op q op el op heapsize=1k @ess3dtk.lk1
+ nestamp ess3dtk.dll
+
 ess3ddd.dll : d_ess3ddd.obj .AUTODEPEND
  @%write ess3ddd.lk1 FIL d_ess3ddd.obj
  @%append ess3ddd.lk1 LIBR winmm.lib
  @%append ess3ddd.lk1 EXP E3dOpen='_E3dOpen@12',E3dDepth='_E3dDepth@0',E3dColors='_E3dColors@8'
  @%append ess3ddd.lk1 EXP E3dBlit='_E3dBlit@24',E3dClose='_E3dClose@0',E3dTick='_E3dTick@12',E3dAck='_E3dAck@0'
+ @%append ess3ddd.lk1 EXP E3dTimes='_E3dTimes@4',E3dWhere='_E3dWhere@0'
  *wlink name ess3ddd.dll sys nt_dll op m op maxe=10 op q op el @ess3ddd.lk1
 
 w_uigfx.obj : src\ui\gfx.c .AUTODEPEND

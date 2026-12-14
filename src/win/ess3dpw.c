@@ -44,17 +44,19 @@
  * output is simulated (panel_sim). The log gives the time of the first
  * bursts, and at the close the time spent in bursts, drawing and the blits.
  *
- * ESS3DDD.DLL, the panel's 32-bit helper (ess3dgx.h), ticks the frames
- * every PW_FRAME_MS with a multimedia timer, and puts the scope on the
- * screen with DirectDraw: a dirty part that lies in the scope goes into
- * the cache as any other, then to the screen through the helper instead of
- * WM_PAINT. Without the helper the frames come from a timer, every
- * PW_FAST_MS with function 0410 and every PW_STREAM_MS without, and GDI
- * draws everything.
+ * ESS3DTK.DLL, the panel's 16-bit helper (ess3dgx.h), ticks the frames
+ * every PW_FRAME_MS from a multimedia timer. With DirectDraw=1 in ESS3D.INI
+ * ESS3DDD.DLL, the 32-bit one, puts the scope on the screen with DirectDraw:
+ * a dirty part that lies in the scope goes into the cache as any other,
+ * then to the screen through the helper instead of WM_PAINT. It is off by
+ * default because on the Armada's C&T 69000 a DirectDraw frame took 1.9 ms
+ * (its Lock 1.5 ms, with or without the Win16 lock, rounds 14-16) and
+ * GDI's copy 0.7 ms. Without the tick the frames come from a timer, every
+ * PW_FAST_MS with function 0410 and every PW_STREAM_MS without.
  *
  * TIPS and STREAM are kept in ESS3D.INI in the Windows folder (Tips= and
  * Stream=, 1 or 0, in its [ess3d] section), read when the panel starts and
- * for a shot, and written when they change.
+ * for a shot, and written when they change. DirectDraw= is only read.
  *
  * (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
  *
@@ -111,7 +113,10 @@ static DWORD burst_ms, shown;  // reading the output, and the open's time
 static unsigned bursts;        // and how many bursts
 static DWORD blit_ms;          // the scope's blits through DirectDraw
 static unsigned blits, blit_fails;
+static DWORD paint_ms; // WM_PAINT's copies to the screen
+static unsigned paints;
 static unsigned gx_state; // GX_* of the helper, while the stream runs
+static int use_dd;        // DirectDraw=1 in ESS3D.INI: the scope through it
 static unsigned late;     // the last burst's samples read without the clock
 static int inside;        // the pointer is over the panel
 static u8 band[LAY_W * BAND_ROWS];
@@ -339,15 +344,20 @@ static void gx_start(void) {
 
   why[0] = 0;
   gx_state = gx_open(pw_inst, pw, (unsigned)c->w, (unsigned)c->h, dib.c,
-                     C_COUNT, PW_FRAME, PW_FRAME_MS, why, sizeof(why));
+                     C_COUNT, PW_FRAME, PW_FRAME_MS, use_dd, why, sizeof(why));
   if (!pw_log)
     return;
   if (gx_state & GX_DRAW)
-    _bprintf(b, sizeof(b), "panel: DirectDraw at %u bits, %s", gx_depth(),
-             gx_state & GX_TICK ? "a frame every 40 ms" : "on the timer");
+    _bprintf(b, sizeof(b), "panel: DirectDraw at %u bits, %s memory, %s",
+             gx_depth(), gx_where() == 1 ? "system" : "video",
+             gx_state & GX_TICK16 ? "ESS3DTK.DLL's tick of 40 ms"
+             : gx_state & GX_TICK ? "ESS3DDD.DLL's tick of 40 ms"
+                                  : "on the timer");
   else
     _bprintf(b, sizeof(b), "panel: GDI (%s), %s", why,
-             gx_state & GX_TICK ? "a frame every 40 ms" : "on the timer");
+             gx_state & GX_TICK16 ? "ESS3DTK.DLL's tick of 40 ms"
+             : gx_state & GX_TICK ? "ESS3DDD.DLL's tick of 40 ms"
+                                  : "on the timer");
   pw_log(b);
 }
 
@@ -592,6 +602,7 @@ static void colors_make(void) {
 static void prefs_load(void) {
   panel_set_tips(&pnl, GetPrivateProfileInt(PW_SECTION, "Tips", 1, PW_INI));
   panel_set_stream(&pnl, GetPrivateProfileInt(PW_SECTION, "Stream", 1, PW_INI));
+  use_dd = GetPrivateProfileInt(PW_SECTION, "DirectDraw", 0, PW_INI) != 0;
 }
 
 // and as they are now, flushed to the file at once
@@ -761,11 +772,16 @@ LRESULT CALLBACK __export pw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   HDC dc;
 
   switch (msg) {
-  case WM_PAINT:
+  case WM_PAINT: {
+    DWORD t0 = timeGetTime();
+
     dc = BeginPaint(w, &ps);
     paint(dc, &ps.rcPaint);
     EndPaint(w, &ps);
+    paint_ms += timeGetTime() - t0;
+    paints++;
     return 0;
+  }
   case WM_ERASEBKGND:
     return 1;
   case WM_QUERYNEWPALETTE:
@@ -896,6 +912,7 @@ void pw_show(int x, int y) {
 
 void pw_hide(void) {
   char b[160];
+  DWORD t[5];
 
   if (!pw)
     return;
@@ -908,9 +925,19 @@ void pw_hide(void) {
              bursts, (unsigned long)burst_ms, blits, (unsigned long)blit_ms,
              (unsigned long)(timeGetTime() - shown));
     pw_log(b);
+    _bprintf(b, sizeof(b), "panel: %u paints in %lu ms", paints,
+             (unsigned long)paint_ms);
+    pw_log(b);
+    if (gx_times(t) && t[0]) {
+      _bprintf(b, sizeof(b),
+               "panel: DirectDraw's %lu blits, us a blit: lock %lu, convert "
+               "%lu, unlock %lu, blt %lu",
+               t[0], t[1] / t[0], t[2] / t[0], t[3] / t[0], t[4] / t[0]);
+      pw_log(b);
+    }
   }
-  writes = draws = bursts = blits = blit_fails = 0;
-  chip_ms = draw_ms = burst_ms = blit_ms = 0;
+  writes = draws = bursts = blits = blit_fails = paints = 0;
+  chip_ms = draw_ms = burst_ms = blit_ms = paint_ms = 0;
   gx_close();
   gx_state = 0;
   // no hover or help left for the next open

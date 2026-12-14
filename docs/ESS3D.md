@@ -67,10 +67,10 @@ was measured.
 ess3d runs in Windows 95 and 98, with ESS's driver or with the rebuilt
 `ES1869.VXD` of this project.
 
-1. Copy `ESS3D.EXE`, `ESS3DDD.DLL` and `ESS3D.HLP` from the `build` folder
-   to a folder of their own, such as `C:\ESSREG`. Keep the three together,
-   because ess3d opens its help file and its DirectDraw helper from its own
-   folder.
+1. Copy `ESS3D.EXE`, `ESS3D.HLP`, `ESS3DDD.DLL` and `ESS3DTK.DLL` from the
+   `build` folder to a folder of their own, such as `C:\ESSREG`. Keep the
+   four together, because ess3d opens its help file and the panel's two
+   helpers from its own folder.
 2. To have the tray icon at every start of Windows, create a shortcut with
    the command line `C:\ESSREG\ESS3D.EXE tray` in the Start menu's
    *Programs* > *StartUp* folder.
@@ -274,15 +274,20 @@ The rebuilt `ES1869.VXD`, from version 1.32, reads each burst itself, one
 sample at each tick of the processor's clock, so the samples follow one
 another as the processor made them and the scope draws the waveform whole. A
 burst of 64 takes it about 3 ms, where a burst read a register at a time
-takes 7 ms for twice the samples, scattered. In Windows, `ESS3DDD.DLL` puts
-the scope on the screen through DirectDraw, so the display card copies it,
-and paces the panel 25 times a second. Without the helper, ess3d draws
-through Windows' own graphics and paces itself on Windows' timers, about 18
-times a second with the rebuilt driver and 9 without it. In Linux, the panel
-reads through the driver's register hwdep, where writing 5Ch takes the
-driver's `regs_write` parameter and root, as for any register without a
-control, and the status strip says so when they are missing. In X11 it hands
-the server its frames through shared memory where the server allows it.
+takes 7 ms for twice the samples, scattered. In Windows, `ESS3DTK.DLL` paces
+the panel from the multimedia timer, about 20 times a second on the Armada,
+where Windows' own timers manage 12. With `DirectDraw=1` in the `[ess3d]`
+section of `ESS3D.INI`, `ESS3DDD.DLL` puts the scope on the screen through
+DirectDraw, so that the display card copies it. It is off by default,
+because on the Armada's display a DirectDraw frame takes 1.9 ms, most of it
+in locking the card's memory, where Windows' own graphics copy the scope in
+0.7 ms; another card may do better. Without the helpers, ess3d draws and
+paces itself through Windows alone, about 12 times a second with the rebuilt
+driver and 9 without it. In Linux, the panel reads through the driver's
+register hwdep, where writing 5Ch takes the driver's `regs_write` parameter
+and root, as for any register without a control, and the status strip says
+so when they are missing. In X11 it hands the server its frames through
+shared memory where the server allows it.
 
 ### The parts of the panel
 
@@ -600,8 +605,9 @@ driver's register hwdep. With commands, it runs them as in Windows
 | File                   | What it holds                           |
 |------------------------|-----------------------------------------|
 | `ESS3D.HLP`            | This manual, next to `ESS3D.EXE`        |
-| `ESS3DDD.DLL`          | The panel's helper, next to `ESS3D.EXE` |
-| `ESS3D.INI`            | TIPS and STREAM, in the Windows folder  |
+| `ESS3DDD.DLL`          | DirectDraw's helper, by `ESS3D.EXE`     |
+| `ESS3DTK.DLL`          | The panel's tick, next to `ESS3D.EXE`   |
+| `ESS3D.INI`            | TIPS, STREAM and DirectDraw, in Windows |
 | `~/.config/ess3d.conf` | TIPS and STREAM, in Linux               |
 | `ESS3D.LOG`            | Problems with `/q`, next to `ESS3D.EXE` |
 | `ESS3D.TXT`            | The measurement's report                |

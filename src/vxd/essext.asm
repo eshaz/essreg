@@ -6217,8 +6217,10 @@ ESSREG_API_Time:
 ; reads, and its wait for the edge, run with interrupts off, about 50 us at
 ; most, and put back the mixer index. A wait that sees no edge within
 ; ESSREG_STREAM_POLLS reads gives up and reads the rest without waiting:
-; DX counts the samples read so. 5Ch is put back as it was (its bit 7 is
-; the clock, read only). Reads of 5Ch and 5Eh change nothing in the sound.
+; DX counts the samples read so. 5Ch's bits 6:5 are put back as they were,
+; and its bits 4:0 kept as they are at the end, so that a write of them by
+; another caller between two samples stays (bit 7 is the clock, read only).
+; Reads of 5Ch and 5Eh change nothing in the sound.
 ; EBX bit 16 is set while the samples wait for the edge
 ESSREG_API_Stream:
         call    ESSREG_Get_ADI
@@ -6289,9 +6291,13 @@ ESSREG_API_Stream:
         dec     ecx
         jnz     .sample
         sub     edx,byte 4                      ; Audio_Base
-        pop     eax
         mov     ah,0x5C
-        call    ESSREG_Mix_Write                ; 5Ch as it was
+        call    ESSREG_Mix_Read                 ; AL = 5Ch now
+        and     al,0x1F                         ; its bits 4:0 as they are
+        pop     ecx                             ; CL = 5Ch as it was
+        and     cl,0x60
+        or      al,cl                           ; and bits 6:5 as they were
+        call    ESSREG_Mix_Write
         mov     ax,[ebp+Client_EBX]
         mov     [ebp+Client_EAX],ax
         mov     [ebp+Client_EDX],bx

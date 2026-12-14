@@ -38,7 +38,7 @@ ESS's data sheet describes only the switch and the level. ESS's drivers set the 
 .PP
 ess3d runs in Windows 95 and 98, with ESS's driver or with the rebuilt \fBES1869.VXD\fR of this project.
 .IP 1. 4
-Copy \fBESS3D.EXE\fR, \fBESS3DDD.DLL\fR and \fBESS3D.HLP\fR from the \fBbuild\fR folder to a folder of their own, such as \fBC:\eESSREG\fR. Keep the three together, because ess3d opens its help file and its DirectDraw helper from its own folder.
+Copy \fBESS3D.EXE\fR, \fBESS3D.HLP\fR, \fBESS3DDD.DLL\fR and \fBESS3DTK.DLL\fR from the \fBbuild\fR folder to a folder of their own, such as \fBC:\eESSREG\fR. Keep the four together, because ess3d opens its help file and the panel's two helpers from its own folder.
 .IP 2. 4
 To have the tray icon at every start of Windows, create a shortcut with the command line \fBC:\eESSREG\eESS3D.EXE tray\fR in the Start menu's \fIPrograms\fR > \fIStartUp\fR folder.
 .PP
@@ -182,7 +182,7 @@ The samples come from the chip's own converter, so they show the processor's wor
 .PP
 ess3d works out the meters and draws the figure with the processor's MMX instructions where it has them, as the Celeron in the Armada does, which MMX in the scope's corner shows; elsewhere it does the same work without them.
 .PP
-The rebuilt \fBES1869.VXD\fR, from version 1.32, reads each burst itself, one sample at each tick of the processor's clock, so the samples follow one another as the processor made them and the scope draws the waveform whole. A burst of 64 takes it about 3 ms, where a burst read a register at a time takes 7 ms for twice the samples, scattered. In Windows, \fBESS3DDD.DLL\fR puts the scope on the screen through DirectDraw, so the display card copies it, and paces the panel 25 times a second. Without the helper, ess3d draws through Windows' own graphics and paces itself on Windows' timers, about 18 times a second with the rebuilt driver and 9 without it. In Linux, the panel reads through the driver's register hwdep, where writing 5Ch takes the driver's \fBregs_write\fR parameter and root, as for any register without a control, and the status strip says so when they are missing. In X11 it hands the server its frames through shared memory where the server allows it.
+The rebuilt \fBES1869.VXD\fR, from version 1.32, reads each burst itself, one sample at each tick of the processor's clock, so the samples follow one another as the processor made them and the scope draws the waveform whole. A burst of 64 takes it about 3 ms, where a burst read a register at a time takes 7 ms for twice the samples, scattered. In Windows, \fBESS3DTK.DLL\fR paces the panel from the multimedia timer, about 20 times a second on the Armada, where Windows' own timers manage 12. With \fBDirectDraw=1\fR in the \fB[ess3d]\fR section of \fBESS3D.INI\fR, \fBESS3DDD.DLL\fR puts the scope on the screen through DirectDraw, so that the display card copies it. It is off by default, because on the Armada's display a DirectDraw frame takes 1.9 ms, most of it in locking the card's memory, where Windows' own graphics copy the scope in 0.7 ms; another card may do better. Without the helpers, ess3d draws and paces itself through Windows alone, about 12 times a second with the rebuilt driver and 9 without it. In Linux, the panel reads through the driver's register hwdep, where writing 5Ch takes the driver's \fBregs_write\fR parameter and root, as for any register without a control, and the status strip says so when they are missing. In X11 it hands the server its frames through shared memory where the server allows it.
 .SS "The parts of the panel"
 .PP
 Each part of the panel has help of its own, which appears in a bubble as Working the panel describes. The texts follow in the panel's order from the top, with the blocks of the diagram beneath it.
@@ -468,10 +468,13 @@ Without commands, ess3d opens the panel, in an X11 window when \fBDISPLAY\fR is 
 This manual, next to \fBESS3D.EXE\fR
 .TP
 \fBESS3DDD.DLL\fR
-The panel's helper, next to \fBESS3D.EXE\fR
+DirectDraw's helper, by \fBESS3D.EXE\fR
+.TP
+\fBESS3DTK.DLL\fR
+The panel's tick, next to \fBESS3D.EXE\fR
 .TP
 \fBESS3D.INI\fR
-TIPS and STREAM, in the Windows folder
+TIPS, STREAM and DirectDraw, in Windows
 .TP
 \fB~/.config/ess3d.conf\fR
 TIPS and STREAM, in Linux

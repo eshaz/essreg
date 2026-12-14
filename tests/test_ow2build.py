@@ -22,7 +22,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-from retools.ne import NEFile, SEG_DATA, SEG_DISCARDABLE  # noqa: E402
+from retools.ne import (NEFile, SEG_DATA, SEG_DISCARDABLE,  # noqa: E402
+                        SEG_MOVEABLE, SEG_PRELOAD)
 
 OW2 = os.environ.get("OW2", "")
 
@@ -144,7 +145,7 @@ class OW2BuildTest(unittest.TestCase):
                                            4 * i)[0]) for i in range(count)}
         self.assertEqual(exports, {"E3dOpen", "E3dDepth", "E3dColors",
                                    "E3dBlit", "E3dClose", "E3dTick",
-                                   "E3dAck"})
+                                   "E3dAck", "E3dTimes", "E3dWhere"})
         imp = at_rva(struct.unpack_from("<I", pe, opt + 104)[0])
         dlls = set()
         while True:
@@ -154,6 +155,22 @@ class OW2BuildTest(unittest.TestCase):
             dlls.add(name(dll_rva).upper())
             imp += 20
         self.assertEqual(dlls, {"KERNEL32.DLL", "USER32.DLL", "WINMM.DLL"})
+
+    def test_ess3dtk(self):
+        """ESS3DTK.DLL, the panel's 16-bit tick: MMSYSTEM calls its timer's
+        callback at interrupt time, so its code and data are fixed and
+        loaded at once, never moved or discarded"""
+        ne = self.load("ess3dtk.dll")
+        self.assertEqual(ne.module_name, "ESS3DTK")
+        self.assertEqual(ne.expected_version, (4, 0))
+        for mod in ("KERNEL", "USER", "MMSYSTEM"):
+            self.assertIn(mod, ne.modules)
+        self.assertEqual({name for name, _ in ne.resident[1:]},
+                         {"TK_TICK", "TK_START", "TK_STOP", "TK_ACK", "WEP"})
+        for seg in ne.segments:
+            self.assertFalse(seg.flags & SEG_MOVEABLE, seg)
+            self.assertFalse(seg.flags & SEG_DISCARDABLE, seg)
+            self.assertTrue(seg.flags & SEG_PRELOAD, seg)
 
     def test_esfmrec(self):
         # its window, and ESS's wave input through MMSYSTEM

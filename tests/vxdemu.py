@@ -245,6 +245,7 @@ class S3DPort:
         self.running = True
         self.pos = 0
         self.reads = []            # (conversion, byte position) of each read
+        self.poke = None           # called at each read: another caller
 
     def conversion(self):
         return int(self.clock.us // self.PERIOD)
@@ -267,6 +268,8 @@ class S3DPort:
         v = word >> 8 * (self.pos & 1) & 0xFF
         self.reads.append((k, self.pos & 3))
         self.pos += 1
+        if self.poke:
+            self.poke(len(self.reads))
         return v
 
 
