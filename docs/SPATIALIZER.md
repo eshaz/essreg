@@ -1,8 +1,9 @@
 # The 3-D effect (Spatializer)
 
 This page describes what the ES1869's 3-D effect is, where its registers
-come from, what the undocumented ones most likely do, and how
-`ess3d measure` finds out on the card.
+come from, what the undocumented ones do and how its processor works.
+[S3DMEASURE.md](S3DMEASURE.md) describes how `ess3d measure` and the Linux
+tools measured it on two cards, and what each showed.
 
 ## In short
 
@@ -17,18 +18,19 @@ and 5Ah. ESS's Windows 95 and NT drivers and Linux write 8Fh, 95h, 94h and
 setting called *3D Limit*, and NetBSD calls 50h bit 1 *MONO*.
 
 `ess3d measure` measured them on a card ([What one card
-showed](#what-one-card-showed)):
+showed](S3DMEASURE.md#what-one-card-showed)):
 * The effect adds to the S, the difference of the two channels, a band-pass
   copy of it, up to about +17 dB at 450 Hz, and leaves the M, their sum, as
   it is. The band-pass has a zero at 0 Hz and two poles near 380 and 540 Hz.
   52h sets this boost in steps of 0.75 dB and leaves its shape as it is.
-* 50h bit 1, the model, makes the S from the M through about the same
-  band-pass and drops the program's own S: a stereo effect made from mono,
-  as the Solo-1's data sheet describes. It changes the M too, by up to 1.3
-  dB.
+* 50h bit 1, the effect monitor, makes the S from the M through about the
+  same band-pass and drops the program's own S, so the side out is the
+  effect's output alone: with it on you hear what the level, the band-pass
+  and the limit do, and can set them up by ear. It changes the M too, by up
+  to 1.3 dB.
 * 50h bit 0, the limit, holds the S out under a level, 5.5 dB over the M
   with ESS's values and an M at -24 dBFS. It moves the boost down and up at
-  fixed rates in dB a second, 51.5 down and 5.15 up with ESS's values, so it
+  fixed rates in dB a second, 51.7 down and 5.17 up with ESS's values, so it
   follows the program over a few seconds. It follows the S out and the M
   through high-passes near 450 Hz, so it hardly acts on bass, and allows
   less S where the M is mostly bass.
@@ -41,16 +43,32 @@ showed](#what-one-card-showed)):
   of 58h set how fast the boost falls, and its high four bits how much
   slower it rises.
 
+A second card, the Armada's, measured through a VX Pocket, showed more ([How
+the processor works](#how-the-processor-works)):
+* Mixer register 5Eh reads the effect's gain back live: an 8-bit counter in
+  steps of 0.1875 dB, whose full value is 4 times 52h. It steps on a clock
+  of 22.05 kHz that 5Ch bit 7 shows, at most 1378 steps a second, so a
+  change of 52h glides at 258 dB a second, and every rate of the limit is
+  that one divided by 58h.
+* Every write acts at once. A reset, or turning the effect on, starts the
+  gain from 0 and fades the effect in, over 183 ms without the limit.
+* With music, the middle (bass, drums, vocal) never changes; the limit's two
+  levels decide when the wide instruments get the boost, and with both low
+  it follows the vocal, the M above 450 Hz.
+
 essctl, `ess3d` and the tray panel can set every one of these registers.
 essctl and the panel show each value with what it does, from the card's
 measurements: 52h as the boost's peak in dB, 54h and 56h as the limit's rise
 and fall levels against the M, the two halves of 58h as its rise and fall
 speeds in dB a second, and 5Ah as its fixed level in dBFS. The fixed level
 is in dBFS of the tones that ess3d plays, with the mixer as it measures.
-`ess3d` and the panel call 50h bit 1 *mono*, as NetBSD does, and keep ESS's
-name for bit 0, the *limit*; the panel shows the limit as the *automatic
-effect level*, which is what it does. The measurement's runs still call bit
-1 the model.
+`ess3d`, the panel, the catalog and the measurement call 50h bit 1 the
+*monitor*, for what the measurements show it does; NetBSD calls it MONO, the
+Solo-1's data sheet describes a mode for a mono input, and earlier versions
+of ess3d called it *mono* and *model*, which its commands still take. They
+keep ESS's name for bit 0, the *limit*. The measurements are the authority
+here, then Desper's patent, and the data sheets and the drivers outside this
+repository last, since they cover only part of the processor.
 
 ## Where it comes from
 
@@ -187,6 +205,44 @@ found no source that names 54h-5Ah or 50h bit 0, or says what they do, so
 the measurement below is the only evidence. Under ESS's Windows 98 driver,
 54h-5Ah keep whatever values the chip powers up with.
 
+## How ESS's drivers program an ES938
+
+ESS's Windows 95 drivers for the ES1868 family program an ES938 beside the
+chip: ES1868.DRV 4.03.09 (March 1996) and 4.05.02, with ESSMPU.DRV, whose
+code was disassembled for this page (4.05.02's rebuild is byte-identical).
+The same code is in their ES688, ES1688, ES1788, ES1878 and ES1888 drivers.
+Each item says what the code does.
+
+* **The transport.** Each register goes in a System Exclusive message of its
+  own, `F0 00 00 7B 7F rr vv F7`, out of ESSMPU.DRV's MIDI output, and the
+  driver never reads a register back. The two drivers find each other
+  through a broker in ES1868.VXD, and only when the MPU-401 shares the audio
+  interrupt, so on a card whose MPU-401 has an interrupt of its own the
+  ES938 is never written.
+* **The start.** Once ESSMPU.DRV links, the driver writes register 0 = 49h,
+  1 = the tone (33h by default), 2, 3 and 4 = 00h, 5 = the effect level, 6 =
+  on or off and 7 = 0Eh. After a resume it sends registers 1, 5 and 6 again.
+  Registers 0, 2-4 and 7 keep their reset values and are never written
+  again, and turning the effect off writes only register 6.
+* **Treble and bass** set register 1 from the mixer's 16-bit values,
+  `((treble >> 9) AND 70h) OR ((bass >> 13) AND 7)`: 3 dB steps from -9 to
+  +12 dB, 0 dB at the default 7FFFh.
+* **The effect level** sets register 5 to `(v >> 10) OR 41h`, 41h to 7Fh in
+  32 steps, so SPC5 and R are always 1. The default BFFFh gives 6Fh, above
+  the data sheet's "maximum effect level" of 67h. Version 4.03.09 has no
+  level control and writes 7Fh.
+* **On and off** set register 6 to 03h (01h in 4.03.09) or 00h, where the
+  data sheet gives 02h for disabled.
+* **Nothing else.** No code sets 50h bit 1, an automatic level, a limit, the
+  tone input level or the power-down bit, and the ES938's data sheet names
+  no mono mode, AutoSpace or limiter: its "limit" is the effect level. 50h
+  bits 1 and 0 and 54h-5Ah therefore exist on the ES1869 only.
+
+If 52h bits 5:0 are SPC5-SPC0, register 5's value X corresponds to 52h = X
+/ 2. The data sheet's minimum, medium and maximum, 47h, 5Bh and 67h, are
+then 52h = 23h, 2Dh and 33h, and the ES1868 driver's default is 37h.
+ES1869.DRV writes 52h = v >> 10, over the whole range 00h-3Fh.
+
 ## The Spatializer processor
 
 Desper Products' patent US 5,412,731 (1995) describes the processor that the
@@ -217,7 +273,7 @@ are both high. That circuit is a limiter of the effect.
 
 No document describes these bits and registers. Each item gives the evidence
 for one of them, what one card showed ([What one card
-showed](#what-one-card-showed)), and what is still open.
+showed](S3DMEASURE.md#what-one-card-showed)), and what is still open.
 
 * **50h bit 3 without bit 2.** The data sheet's bit 3 turns the effect on
   and bit 2 releases it from reset, and Linux's esssolo1.c writes 08h, which
@@ -226,20 +282,26 @@ showed](#what-one-card-showed)), and what is still open.
   of the S through a low-pass near 550 Hz would. The M and the phases stay
   as they are. This is too little to hear, so in reset the effect is as good
   as off.
-* **50h bit 1, the model.** NetBSD names it MONO, and ESS's drivers never
+* **50h bit 1, the monitor.** NetBSD names it MONO, and ESS's drivers never
   set it. The data sheet of the Solo-1 (ES1938), which has the same
   processor, says that its Spatializer "also has a mode that generates a
   stereo effect given a mono input", and the ES1946's data sheet calls 50h
-  the "3-D Enable and Mode" register. On the card, the bit makes the S out
-  of the M, through nearly the same band-pass as the boost and about 3 dB
-  lower, and drops the program's own S to between -24 and -44 dB. It also
-  changes the M by up to 1.3 dB, and the phase of its S against the M runs
-  the other way from the boost's ([The chirp plan](#the-chirp-plan)). What
-  you hear is the effect's own image of the space, made from the mono sum,
-  in place of the program's stereo, and none of 54h-5Ah changes it. With the
-  limit on as well, the limit holds this S down too, and the M around 400 Hz
-  drops by up to 9 dB with it, so in this mode part of the M also comes
-  through the processed path.
+  the "3-D Enable and Mode" register. Desper's patent has no such mode: its
+  processed signal always comes from the difference, and for mono material
+  it turns the enhancement off. On the card, the bit makes the S out of the
+  M, through nearly the same band-pass as the boost and about 3 dB lower,
+  and drops the program's own S to between -24 and -44 dB. It also changes
+  the M by up to 1.3 dB, and the phase of its S against the M runs the other
+  way from the boost's ([The chirp plan](S3DMEASURE.md#the-chirp-plan)). So
+  the side out is the effect's output alone, made from the mid, in place of
+  the program's stereo: the effect's monitor, where the level, the band-pass
+  and the limit can be heard on their own and set up, and none of 54h-5Ah
+  changes it without the limit. With the limit on as well, the limit holds
+  this S down too, and the M around 400 Hz drops by up to 9 dB with it, so
+  in this mode part of the M also comes through the processed path. The
+  limit then sees the processed mid instead of the processed side, so it
+  acts differently than with the monitor off, while the level, the band-pass
+  and the rates are the same.
 * **50h bit 0, the limit.** It holds ESS's *3D Limit* setting, which is 0 by
   default and applies to the ES1869 and ES1879 only. The ES938 calls the
   amount of effect its *limit*, in register 5 and at its SPEN pin. On the
@@ -255,7 +317,7 @@ showed](#what-one-card-showed)), and what is still open.
   at 250 Hz, and not at all at 160 Hz and under. It takes the M through a
   high-pass too, near 460 Hz: with the M at 160 Hz instead of 400 Hz, it
   holds the S out 5.1 dB lower, and with the M at 2.5 kHz 3.1 dB higher
-  ([The full plan](#the-full-plan)).
+  ([The full plan](S3DMEASURE.md#the-full-plan)).
 * **58h, the limit's speed.** AutoSpace follows the program through filters
   with "adjustable rise and fall ballistics". On the card, the limit moves
   the boost in a straight line in dB, down while the S is over the level and
@@ -320,546 +382,94 @@ showed](#what-one-card-showed)), and what is still open.
   With the limit off, nothing changes whatever the vector. With it on, 54h
   and 56h are two levels of which the higher counts, and 58h is two rates.
 
-## Measuring on the card
-
-`ess3d measure` plays tones on the Audio 2 wave device and records them on
-Audio 1 from record source 7, which is the effect's output before the master
-volume (DS p.59), with the record level at 0 dB and the filters of both DACs
-on. Run 0 has the effect off, and every other run is given in dB relative to
-it, so the DAC, the mixer and the ADC drop out of the values. The last run
-has the effect off again, which shows whether the path moved during the
-measurement. While it measures, ess3d mutes the mixer's other inputs and
-sets the master volume to its lowest step, where the speakers play the tones
-only faintly, and it puts both back at the end. Close the programs that play
-or record before you start, and end any DOS game with sound.
-
-Each sweep run has a line for each path, with a value for each of 11
-frequencies from 100 Hz to 10 kHz:
-* **M>M** is a tone that is the same in both channels (M) coming out as M.
-* **S>S** is a tone in opposite phase in the two channels (S) coming out as
-  S. This is where the effect widens the image.
-* **M>S** is S coming out of an M tone, relative to run 0's M>M. Width made
-  from mono shows here.
-* **S>M** is M coming out of an S tone, relative to run 0's S>S.
-
-Under them come the phases, in degrees. *S>S deg* is the phase that the
-effect adds to S against M, measured from the S tone's S and the M tone's M
-at the same frequency, so the time at which the recording starts drops out.
-A part of the effect whose sign flips turns it by about 180 degrees where
-that part is bigger than the sound that passes straight through. *M>S deg*
-and *S>M deg* give the phase of a cross path against the direct path of the
-same tone.
-
-A dot is a value under the noise floor, and the M>S and S>M lines are left
-out where every value is. On the card, the right channel is 0.2 dB higher
-than the left between the DAC and the effect, which puts M>S and S>M at
-about -38 dB in every run, and the boost raises M>S with it. The summary
-leaves out cross paths under -15 dB for that reason.
-
-`ess3d measure` without a plan measures every property of the effect that
-this way of measuring shows, in about 8 minutes, and its report ends with a
-*properties* section that gives each of them. Its runs:
-1. *off*, tones with the effect off, the reference of the tone, ratio, band
-   and step runs, and *chirp off*, a glide with the effect off, the
-   reference of the glides (chirp runs, below).
-2. Glides with ESS's setting, *ess* (50h 0Ch, 52h 3Fh and 54h-5Ah 8Fh, 95h,
-   94h and 80h), with 52h at 30h, 20h and 00h, with 50h at 08h, which sets
-   bit 3 without bit 2, and with 54h-5Ah all at 00h and all at FFh with the
-   limit off.
-3. Glides with the model, alone, with 52h at 20h and with 54h-5Ah at FFh,
-   and the model without and with the limit in tones, *model tones* and
-   *model+limit*.
-4. *ratio limit*: 400 Hz in M and 1 kHz in S, with the S from -24 to +6 dB
-   relative to the M, which shows the level that the limit holds. The
-   *boost* line gives the boost's own gain, 0 dB where the limit leaves it
-   as it is.
-5. *band* and *band L 58=00*: S at each of the 11 frequencies over 400 Hz in
-   M, without the limit and with a fast one, which shows the limit's level
-   at each frequency.
-6. *step* and *step limit*: the 1 kHz S tone steps from -12 to 0 dB relative
-   to the M at 0 ms and back after 2 s. The lines give the boost's own gain
-   every 20 ms for 500 ms and then every 100 ms, to 1.8 s after the step up
-   and 3 s after the step down, with *off* for a boost under -50 dB. The
-   other step runs have the limit on: 52h at 30h, the runs of the window
-   plan (below), which give the levels and the rise level, 58h at ten values
-   from 00h to FFh, and *L floor*, whose levels the S alone is over, so that
-   the boost falls as far as the limit lets it.
-7. *off again*, a glide.
-
-The glides other than *chirp off*, *ess* and *model* get a line for each
-third of an octave in the report. The report is bigger than Notepad can
-open, so the *Open report* button opens it in WordPad.
-
-`ess3d measure limit` has each bit of 54h-5Ah flipped from ESS's value, and
-each of them at 00h and FFh, in step runs with the limit on, with the ratio
-runs and the vector runs, in about 8 minutes. It also clears the sign bits
-of 54h, 56h and 58h two at a time, puts 54h and 56h at 00h and at 7Fh
-together, repeats the step with every tone 12 dB lower (*L -12 dB*), which
-shows whether the level is a ratio to the M or a fixed level, and has a band
-run with a fast limit, which shows the level at each frequency. Its report
-is bigger than Notepad can open, so the *Open report* button opens it in
-WordPad.
-
-`ess3d measure window` tests the two levels in about 4 minutes, with step
-runs that have the limit on:
-* ESS's values with every tone 6, 12 and 18 dB lower (*L -6 dB* to *L -18
-  dB*), which shows the fixed part.
-* 5Ah at 00h, 40h and 7Fh, and at 00h with every tone 12 dB lower, and 54h
-  at FFh with 5Ah at 00h.
-* 54h at AFh, and 54h and 56h at 80h, each at two levels of the M.
-* 54h and 56h both at AAh, and each alone at AAh with the other at 80h,
-  which hold the same level, since the higher one counts.
-* The runs named W3, W6 and W18, which step the S back to 3, 6 or 18 dB
-  under the M instead of 12. With ESS's values, and with 54h's level over
-  56h's, the boost rises back to where it was held. With 56h's level well
-  over 54h's, it stays where it was, unless the S drops under 54h's level,
-  and then it rises to that, which shows the rise level.
-* *L M 160 Hz* and *L M 2.5 kHz*, with the M tone at another frequency than
-  400 Hz, which show whether the limit compares the S with the M as it is or
-  through a filter.
-* 54h and 56h at 7Fh and 00h, at 00h and 7Fh, and at 3Fh each.
-
-`ess3d measure chirp` measures the boost's filters in about a minute. Each
-of its runs plays a tone that glides from 50 Hz to 12.8 kHz, first in M and
-then in S, and reads it in 96 twelfths of an octave as a sweep run reads its
-11 tones, with the same paths and phases. The runs are the effect off, ESS's
-setting, 52h at 30h, the model, and the effect off again. Within each
-twelfth of an octave the glide rises in a straight line, and each twelfth is
-a window, read against the glide's own phase. The start of the recording is
-known only to the millisecond, which would cost the top of the glide about 2
-dB, so the M glide's tone from 200 to 820 Hz gives how late the glide comes,
-and the later windows are placed again by it. The response and its phase in
-this detail show the order of each filter, which settled that the boost's
-high-pass is of the first order, not of 18 dB an octave as in the patent
-([The chirp plan](#the-chirp-plan)).
-
-`ess3d measure quick` runs each kind once or twice in about 2 minutes, with
-*pan* and *pan limit*: 1 kHz panned in five steps from the left (0 degrees)
-to the right (90 degrees). *out deg* is where it comes out, from the parts
-of the two channels in phase with the stronger one, so a value under 0 or
-over 90 degrees is past a speaker, where the far channel plays in opposite
-phase, and *level* is its level against run 0. `ess3d measure 58` runs 58h
-from 00h to FFh in steps of 10h with the limit on.
-`ess3d measure quick /sim` shows what a report looks like without the card,
-from an effect in `src/s3dsim.c` that follows this card's measurement and is
-made up in between.
-
-The summary at the end gives each run's biggest change from the run it
-varies, and lines that answer the questions of the readings above:
-* The *model* line gives how much the registers change M>S with the model
-  on, which is 0 dB if the model is fixed.
-* The *ratio limit* line gives the S out against the M where the limit holds
-  the boost.
-* The *pan* lines give where each place comes out, with the limit off and
-  on.
-* The *limit* table gives, for each step run, how fast the boost falls after
-  the step up, in dB a second, its gain at 0 dB S/M and at -12 dB S/M, the S
-  out it holds against the M (*held*), how long it waits after the step down
-  before it rises (*hold*), how fast it rises then, its gain at the end, and
-  the S out where it stopped rising (*rose to*). That is the lower of the
-  two levels, or `<` the S out where it didn't rise at all, or `>` the S out
-  where it rose to its full gain or was still rising. The rates come from a
-  straight line through the windows on the way. The *fall*, *rise* and
-  *held* lines name the runs at both ends of each, which shows the register
-  that sets it.
-* The *levels* table takes the runs that have the same registers with the M
-  at different levels, and fits their held S out to K M + D: K in dB over
-  the M, and D in dBFS, with a dash for a part that moves the level by less
-  than 0.25 dB.
-* The *fit* line fits the S out held in every step run with the M at 400 Hz
-  to the model above, the higher of 54h and 56h over n times the M plus a
-  fixed part in proportion to 5Ah, and gives n, the fixed part at 5Ah 80h,
-  and how close the model comes to the runs. The *rise level* line gives
-  where the boost stopped rising short of the level it was held at, against
-  54h's level of the fit.
-* The *filters* section fits the boost of each chirp run with the effect on,
-  B = S>S - 1, or M>S with the model on, with a filter of poles and zeros in
-  s = j f, at eight orders from no zero and one pole to four of each. Each
-  line gives the error of one order, in the dB and degrees of S>S or M>S,
-  with a radian counted as 8.69 dB, and the chosen order is the lowest
-  within 20 percent of the best. The last line gives the boost's peak and
-  the zeros and poles of the chosen fit, in Hz: a real one as its corner
-  frequency, and a pair as its frequency and Q. Roots over 50 kHz only shape
-  the top of the band, so they are only counted. A real zero in the right
-  half, far over the band, turns the phase as a lag would, and the line
-  gives that lag. The *band-pass with a lag* line fits K s e^(-sT) / (s^2 +
-  c1 s + c0), the shape of the card's boost, and gives its poles, their
-  center and Q, its peak and its lag. The effect of /sim, a first-order
-  high-pass at 380 Hz and a low-pass at 540 Hz that lag by 4.2 us, gives a
-  center of 449 Hz and a lag of 4.6 us, as near as a band-pass in s comes to
-  its digital filters.
-* The *properties* section, last, gives each property of the effect from the
-  runs that show it. The full plan has every one, and the other plans give
-  what their runs show:
-  * *path*: how much lower or higher the right channel is than the left
-    between the DAC and the ADC, from M>S of *chirp off* from 100 Hz to 1
-    kHz, how much later it comes, from the phase of M>S over 1 kHz, and how
-    far the path moved by *off again*.
-  * *on*: the path that 50h at 08h changes most, by how much and where, and
-    how far M>M moves with the boost on.
-  * *boost*: the band-pass with a lag of ESS's setting.
-  * *52h*: dB a step, from the boost's peak at each level over -20 dB, how
-    far its center and Q move, and its peak at the lowest level.
-  * *limit off* and the second *model* line: the most that these registers
-    at other values move a path.
-  * *model*: the peak of M>S against the boost's, M>M and S>S at their
-    lowest and highest, and dB a step of 52h.
-  * *model and limit*: how far the limit holds M>S and M>M down with the
-    model on.
-  * *levels*, *which* and *rise level*: the model of the levels, as in the
-    *fit* line, whether the higher of 54h's and 56h's level holds, and the
-    rise level.
-  * *fall* and *rise*: the speeds as a / (n + 1) and b / (n + 1) / (h + 1)
-    dB a second, n and h the low and high four bits of 58h, from every step
-    run with the limit on, how far the runs are from them at the median and
-    at most, and the median time after each step before the boost moves.
-  * *detector*: the high-pass through which the limit follows the S out,
-    fitted to the S held at each tone of the band run with a fast limit, and
-    how far the S held moves with the M at another frequency. 5Ah's fixed
-    part of the level, from the *levels* line, doesn't follow the M, so the
-    line also gives the part that does, *the M's part*, and the first-order
-    high-pass that fits it.
-  * *floor*: the least gain the limit left in a step run.
-  * *ratio* and *52h and the limit*: the S out held against S/M, and with
-    52h lower.
-
-Every run with the limit off also checks that each of its tones gives the
-same amplitude and phase in both halves of its window. A window whose halves
-differ means that the recording or the playback skipped there. In a step
-run, the limit moves the S out by at most 5.2 dB in 20 ms, so a window that
-jumps further from the one before means that the step came early or late,
-after a skip. In a chirp run, a window counts the same way when its tone
-turns more than the window before it explains, or its halves differ by 10
-percent. ess3d measures such a run again, logs it in `ESS3D.LOG`, and if it
-skips again, the report says from which window on its values may be off. One
-run of the card's second measurement and one of its third had such a skip,
-before these checks existed.
-
-The same steps are in [TESTING.md](TESTING.md#h-ess3d), step 8, along with
-two that need no measurement:
-1. Read the power-on values. Boot to DOS without Windows and run
-   `essreg r=boot.txt`, which lists 50h-5Ah. Neither ESSDC.EXE nor any other
-   ESS DOS program writes these registers, so the values are the chip's own
-   reset values. If they are 8Fh, 95h, 94h and 80h, ESS's drivers only put
-   the defaults back.
-2. Find out which bits exist. In essctl's *Expert mode*, write FFh and then
-   00h to each of 54h-5Ah, on the *Raw registers* page or with
-   `ess3d reg 54 FF`, and read each value back. Bits that stay 0 don't
-   exist.
-3. Listen. Play music with a wide stereo image, and a mono voice. Try
-   `ess3d mono toggle` and `ess3d limit toggle` with the 3-D level high,
-   then try each register from 00h to FFh with `ess3d reg` or the tray
-   panel's sliders, and note what changes. `ess3d defaults` puts ESS's
-   values back.
-4. Measure with `ess3d measure`, and keep the report. `ess3d measure limit`,
-   `window` and `chirp` repeat parts of it in more detail.
-
-## What one card showed
-
-The card is an ES1869 under Windows 98 with the rebuilt drivers. It was
-measured eight times: with the full plan of an earlier version of ess3d,
-with the limit plan and the full plan of the next, with the limit plan once
-more, with runs added for bit 7, the M's level and the band with a fast
-limit, with the window plan, with the chirp plan, and twice with the full
-plan that gives every property.
-
-### The first measurement
-
-In the earlier version, each run changed one register with the limit off,
-and the step runs stepped the S from -12 to +6 dB against the M. That
-version set the mixer about 0.75 s into each run, so the first windows of
-each run had 3.6 dB more level, and about 85 ms of sound went missing around
-the 250 Hz tone. The values below leave those windows out. ess3d now sets
-the mixer a few ms into each run, before the tones, and the later
-measurements confirm these values.
-
-**The boost.** With ESS's setting, S>S rises from +10.9 dB at 100 Hz to
-+17.9 dB at 400 Hz and falls to +0.5 dB at 10 kHz, and its phase goes from
-+50 degrees to -54. Taken apart, the boost added to the S is a band-pass of
-about 6 dB per octave on each side, +16.7 dB at its peak and turning from
-+65 degrees at 100 Hz to -104 at 10 kHz. These 11 tones put its corners near
-200 Hz and 1 kHz, and the chirp plan later put them at about 380 and 540 Hz.
-M>M stays at 0 dB, so the M passes as it is.
-
-**52h, the level.** The boost grows by 6 dB for every 8 steps of 52h, 0.75
-dB a step: at 400 Hz it is -24.5 dB at 08h, -12.7 at 18h, -0.4 at 28h, +11.4
-at 38h and +16.7 at 3Fh. At 00h it is under -30 dB, so S>S is +0.2 dB.
-
-**50h bit 1, the model.** M>S becomes +6.6 dB at 100 Hz, +13.9 at 400 Hz and
--4.5 at 10 kHz, which is the boost's own shape about 2.8 dB lower, and S>S
-falls to between -24 and -44 dB. With the model on, none of 54h-5Ah at 00h
-or FFh changes M>S.
-
-**With the limit off.** Every bit of 54h-5Ah flipped from ESS's value, each
-register at 00h and FFh, and the five vector runs leave every path within
-0.1 dB of ESS's setting.
-
-**The pan runs.** With the effect at ESS's setting, a tone panned fully left
-comes out at -36 degrees, past the left speaker, and fully right at 127
-degrees, about 12.7 dB louder, while the middle stays. The channel imbalance
-of the path puts a centered tone about 4 degrees off, since the boost raises
-the S that the imbalance makes by about 16 dB. With the limit on, the sides
-come out at -26 and 113 degrees.
-
-### The limit, bit by bit
-
-The limit plan stepped the S from -12 to 0 dB against the M and back, with
-each bit of 54h-5Ah flipped from ESS's value. Every run in it worked, and it
-decoded most of the limit:
-
-**The ratio runs.** S>S at 1 kHz stays at +15.7 dB from S/M -24 to -12 dB,
-then falls to +11.4, +5.5 and +0.2 dB at -6, 0 and +6 dB: the limit holds
-the S out at +5.4 to +5.5 dB against the M, and turns the boost off once the
-input's S alone is over that.
-
-**58h.** The boost's gain falls and rises in straight lines in dB, from the
-moment the S crosses the level, with no hold before the rise. The rates fit
-257.5 / (n + 1) dB a second down and h + 1 times slower up, with n and h the
-low and high four bits of 58h:
-
-| 58h       | Fall, dB/s | Formula | Rise, dB/s | Formula |
-|-----------|------------|---------|------------|---------|
-| 00h       | 257.5      | 257.5   | 255        | 257.5   |
-| 90h       | 257.5      | 257.5   | 25.8       | 25.8    |
-| 14h       | 51.6       | 51.5    | 25.7       | 25.8    |
-| 84h       | 51.6       | 51.5    | 5.72       | 5.72    |
-| 94h (ESS) | 51.5       | 51.5    | 5.14       | 5.15    |
-| B4h       | 51.5       | 51.5    | 4.29       | 4.29    |
-| D4h       | 51.5       | 51.5    | 3.67       | 3.68    |
-| 95h       | 43.0       | 42.9    | 4.28       | 4.29    |
-| 96h       | 36.8       | 36.8    | 3.66       | 3.68    |
-| 9Ch       | 19.8       | 19.8    | 1.96       | 1.98    |
-| FFh       | 16.1       | 16.1    | 0.98       | 1.01    |
-
-**54h, 56h and 5Ah.** Setting bit 6, 5 or 4 of 54h raised the held level by
-2.7, 1.3 and 0.6 dB. Setting bit 6 or 5 of 56h raised it by 2.8 and 1.4 dB,
-and clearing its bit 4, which ESS's value has set, lowered it by 0.2 dB.
-Their low bits and 5Ah's moved it by tenths of a dB. This looked like the
-two registers adding, until the later measurements showed that the higher
-level counts, and that each register is a plain value ([the table
-above](#what-the-undocumented-bits-and-registers-do)).
-
-**The sign bits.** With 54h bit 7 cleared, the boost fell as with ESS's
-value and never rose again. With 56h bit 7 cleared, nothing changed. With
-58h bit 7 cleared, the rise was 5 times faster, as its formula says. With
-all three cleared (*vec neg*), the limit held the S at about -7 dB against
-the M, 12 dB lower, and the boost rose again after the step down, from about
--47 dB, which looks like the least gain the limit leaves.
-
-**The band runs.** With the limit on and 58h at 00h, so that the limit gets
-to its level at each tone, the S comes out at +11.2 dB against the M at 250
-Hz, +8.3 at 400 Hz, +6.6 at 630 Hz and +5.3 to +5.9 from 1 to 4 kHz. At 160
-Hz and under the boost isn't limited at all. The limit follows the S through
-a high-pass near 400 Hz.
-
-**The model with the limit.** With both bits on, the limit holds the S that
-the model makes from the M down, by up to 13 dB at 400 Hz, and the M around
-400 Hz drops by up to 9 dB with it.
-
-### The second full plan
-
-The full plan of the current version confirmed the first measurement, with
-the 250 Hz tone and the pan levels now clean. One run, 52h at 38h, had a
-skip from the 1 kHz S tone on: its values there were up to 4.5 dB low with
-the phases scrambled, while the next runs were normal. ess3d now checks each
-window's halves for such skips and measures the run again.
-
-### The third limit plan
-
-The limit plan again gave the same values to within 0.2 dB, run for run, and
-58h's rates fit their formula as before. The runs added to it answer the
-open questions:
-
-**The level and the M.** With every tone 12 dB lower, the limit held the S
-out at +8.3 dB against the M instead of +5.5, so the S out fell by only 9.2
-dB. A level of 1.643 M plus a fixed 0.240 of the M at -24 dBFS fits both.
-
-**54h and 56h don't add.** *vec x2*, with 54h at 9Eh and 56h at AAh, held
-+6.4 dB in both limit plans, where adding 30 and 42, as the earlier formula
-did, gives +6.8, and the higher of the two alone gives +6.5. With 5Ah at
-00h, the limit held the S at +4.2 dB.
-
-**Bit 7.** Clearing bit 7 of 54h and 56h together held the S at -6.6 dB
-against the M, as with all three cleared, while clearing 58h's along with
-either one changed only the rise. With both bits clear, 54h and 56h at 7Fh
-held the S at +4.3 dB, and at 00h the boost was off even at -12 dB S/M. This
-looked like a mode at first, but the window plan showed that bit 7 is the
-top bit of a plain value.
-
-**The rise.** In run 32, 58h at 90h, the fall of 257.5 dB a second overshot
-to +5.0 dB, under 54h's level of +5.2, and the boost rose back to +5.5 dB,
-56h's level. In *vec neg* it rose from off and stopped at -7.3 dB, 0.5 dB
-over 54h's level of -7.9 there and under 56h's of -6.5. A rise that compares
-with 54h's level made about 0.5 dB higher fits both. The overshoot also
-shows that the limit's detector is about 4 ms late.
-
-**The band with a fast limit.** With 58h at 00h, the S out held at +11.2 dB
-at 250 Hz, +8.4 at 400 Hz, +6.6 at 630 Hz and +5.3 to +5.6 from 1 to 2.5
-kHz, while 100 Hz, 160 Hz and 4 kHz, where the boost alone gives +5.9,
-weren't limited at all. The limit follows the S through a first-order
-high-pass near 400 Hz, and a little less of it over 2.5 kHz.
-
-**A skip.** In run 40 the step down came about 85 ms late, so its first four
-windows read the boost 2.4 dB over its full gain. ess3d now checks the step
-runs for such jumps and measures the run again.
-
-### The window plan
-
-The window plan tested the model that the third measurement suggested, in
-which 5Ah scaled a fixed part made of 54h's and 56h's bits 6:0, and bit 7
-was a sign. Part of that model failed, and the plain one took its place:
-
-**5Ah alone sets the fixed part.** The *levels* table gave the same fixed
-part, -36.2 to -36.5 dBFS, with 54h and 56h at 8Fh and 95h, at AFh and 95h,
-and at 80h and 80h, whose bits 6:0 are all 0, and none with 5Ah at 00h. With
-both at 80h, the held S out rose from +4.4 dB against the M to +7.5 dB with
-the tones 12 dB lower, while with 5Ah at 00h it stayed at +4.1 and +4.2 dB.
-
-**54h and 56h are plain values.** The part that follows the M came out +2.9
-dB at 80h, +4.3 dB at 95h and +5.7 dB at AFh, the value over 91.2 each time.
-54h at FFh with 5Ah at 00h held +9.0 dB, where the value alone gives +8.9,
-and the earlier model +4.3. The earlier model missed the window plan by up
-to 4.7 dB, and the plain one by 0.17 dB.
-
-**The higher level counts.** 54h at AAh with 56h at 80h, 56h at AAh with 54h
-at 80h, and both at AAh held +6.4 to +6.5 dB.
-
-**The window.** With ESS's values, with the two swapped, and with 54h at FFh
-over 56h at 8Fh, the boost rose back to where it was held after the S
-stepped back 3 dB. With 56h at FFh over 54h at 8Fh, the limit held the S out
-at +9.7 dB, and after the step back the S out of +6.7 dB stayed over 54h's
-level of +5.2 dB, so the boost stayed where it was for the whole 3 seconds.
-With 54h at 00h, the boost didn't rise after the step down at all.
-
-**The levels at 3Fh.** 54h and 56h at 3Fh held the S out at -0.6 dB against
-the M, as the plain model gives.
-
-**Two skips.** `ESS3D.LOG` shows two step runs whose S jumped further
-between two windows than the limit can move it, which ess3d measured again.
-
-The plan now also has the M tone at 160 Hz and 2.5 kHz, and two runs that
-step the S back far enough to show the rise level.
-
-### The chirp plan
-
-The chirp plan read the effect in 96 twelfths of an octave from 51 Hz to
-12.4 kHz. Its *off again* run came within 0.1 dB of *off* at every
-frequency.
-
-**The boost.** With ESS's setting, S>S rises from +6.2 dB at 51 Hz to +18.0
-dB at 412 to 462 Hz and falls to -0.4 dB at 12.4 kHz, and its phase goes
-from +49 degrees through 0 at about 450 Hz to -55 at 2.6 to 3.3 kHz and back
-to -32. The fit takes the boost B = S>S - 1 as a band-pass with a zero at 0
-Hz and two real poles, at 376 and 542 Hz with ESS's setting and at 384 and
-533 Hz with 52h at 30h. That is a first-order high-pass and a first-order
-low-pass, both near 450 Hz, with a Q of 0.49 for the pair. A double pole at
-453 Hz, a Q of 0.5, fits nearly as well, so the two poles may be one. Under
-the poles the boost rises at 6 dB an octave, not at the 18 dB of the
-patent's high-pass.
-
-**A lag.** Both fits also have a zero in the right half, at 37 and 38 kHz,
-which turns the phase in the band as a lag of about 4 us would. Fitted with
-a lag of its own, the band-pass with two poles comes within 0.1 dB rms of
-both runs with a lag of 4 to 5 us. It is the reason that S>S falls under 0
-dB at the top: B turns past -90 degrees there, against the S that passes
-straight through.
-
-**52h.** With 52h at 30h, 15 steps under 3Fh, the peak of B is +5.6 dB
-against +16.8, 0.75 dB a step, and the poles stay where they are: 52h only
-scales the boost.
-
-**The model.** M>S has the boost's shape, its peak +14.0 dB at 412 to 490
-Hz, 2.8 dB under the boost's, and S>S falls to between -24 and -45 dB. M>M
-moves as well, from -1.3 dB at 51 Hz to +1.1 dB at 440 Hz and -1.0 dB over 4
-kHz, and the phase of M>S against M>M goes from -66 degrees at 51 Hz through
-0 at 450 Hz to +59 at 4 kHz, the other way from the boost's own. So the
-model adds some of the boosted M to the M as well. One reading, with the M
-out at -0.80 M + 0.29 B(M) and the S out at 0.74 B(M), comes within 0.9 dB
-and 14 degrees, so it is close but not exact. The fit for this run is of M>S
-over M>M, and its poles aren't the boost's.
-
-**The path.** M>S and S>M of the runs with the effect off are -38 dB under 1
-kHz and rise by about 6 dB an octave to -21.6 dB at 12.4 kHz, with their
-phase turning toward +90 degrees: between the DAC and the effect, or the
-effect and the ADC, one channel comes about 2 us after the other.
-
-**Skips.** ess3d counted 31 windows of the model run as skipped and measured
-it again, because its M has a delay of its own that changes with the
-frequency, so the glide's timing didn't fit its top windows. A window is now
-compared with the one before it.
-
-### The full plan
-
-The full plan that gives every property took about 8 minutes. Its
-*properties* section agrees with the earlier measurements, and adds three
-findings: the M reaches the limit through a high-pass, 50h at 08h adds a
-little bass to the S, and the model's M>S falls faster with 52h than the
-boost.
-
-**The path.** The right channel comes 0.22 dB over the left and 2.1 us after
-it, and the path moved 0.02 dB over the 8 minutes. The pan runs put a
-centered tone at 49 degrees, a little to the right, which fits: the boost
-raises the S that the louder right channel makes.
-
-**The boost.** The band-pass with a lag has two real poles, at 368 and 551
-Hz, a Q of 0.49 at 451 Hz, +16.8 dB at its peak and a lag of 5.2 us, within
-0.07 dB rms. 52h moves it 0.75 dB a step all the way down, so at 00h its
-peak is -30.7 dB, and its center and Q stay where they are.
-
-**50h at 08h.** It changes S>S by +0.4 dB from 51 to 260 Hz, +0.2 dB at 520
-to 650 Hz and nothing over 1.5 kHz, and leaves the other paths and the
-phases within a degree ([What the undocumented bits and registers
-do](#what-the-undocumented-bits-and-registers-do)).
-
-**The model.** M>S peaks at +13.9 dB at 462 Hz, 2.8 dB under the boost's
-peak, as before. 52h moves it 0.88 dB a step against the boost's 0.75, so
-with 52h at 20h, M>S is about 4 dB lower than the boost's steps give.
-54h-5Ah at FFh moved S>S by 0.4 dB, which is the noise of an S that the
-model leaves 24 to 45 dB down. With the limit on, M>S is held down by up to
-13.2 dB and M>M by up to 9.0 dB.
-
-**The levels.** The higher of 54h's and 56h's value over 91.2 times the M,
-plus 5Ah times 0.00192 of an M at -24 dBFS, fits 35 runs to within 0.19 dB.
-The higher level holds to within 0.09 dB, and the boost rises under 54h's
-level made 0.5 dB higher.
-
-**The speeds.** The fall is 256.0 / (n + 1) dB a second and the rise the
-fall over h + 1, 0.6 and 1.0 percent off at the median of 37 runs. Two runs
-were further off. In *L M 160 Hz*, the S out ends only 0.4 dB over the S
-alone, so a little boost hardly moves it, and the limit hunts around its
-level for the last part of the fall, which read 40 dB a second instead of
-51.5. ess3d now leaves the windows within 1.5 dB of where the S out ends out
-of the fall. In *W18*, the boost rose by about a dB before it stopped, too
-little for its rise of 4.1 dB a second to be exact.
-
-**The detector.** The limit follows the S out through a high-pass at 438 Hz,
-within 0.29 dB at 6 tones. With the M at 160 Hz instead of 400 Hz, it held
-the S out 5.08 dB lower, and with the M at 2.5 kHz 3.05 dB higher. 5Ah's
-fixed part is 13 percent of this level and doesn't follow the M, so the part
-that does moved by -6.2 and +3.4 dB, which a first-order high-pass at about
-460 Hz gives to within 0.2 dB. So the limit takes the M through about the
-same high-pass as the S, and a program whose M is mostly bass gets a lower
-level, and less width.
-
-**The floor and the ratio.** The boost's gain went down to -47.5 dB and no
-lower. From S/M -24 to +6 dB, the limit held the S out at +5.4 to +5.5 dB
-over the M, and with 52h at 30h at +5.5 dB.
-
-**The second run.** The full plan run again with the fixes above agreed to
-within 0.2 dB, 1 Hz and 2 percent: poles at 368 and 552 Hz, +16.8 dB, a lag
-of 5.2 us, 52h 0.75 dB a step down to -30.8 dB at 00h, the levels as the
-value over 91.1 times the M plus -36.2 dBFS at 5Ah 80h, and the floor at
--47.6 dB. The fall of every run now came within 2.4 percent of 258.0 / (n
-+ 1) dB a second, *L M 160 Hz* included. With 5Ah's part taken out, the M
-  reached the limit through a high-pass at 464 Hz, within 0.25 dB, and the
-  model's runs with 54h-5Ah at other values moved no path by more than 0.02
-  dB. 50h at 08h added 0.44 dB to S>S at 55 Hz, and no run noted a skip.
-
-**Skips.** ess3d noted a skip from the first window of the S glide in two
-runs with the model on. The model leaves that S 24 to 45 dB down, too weak
-for the glide's timing to be checked, so ess3d now leaves a glide out of the
-check where its path is more than 14 dB under the same path with the effect
-off.
+## How the processor works
+
+This section puts the patents, the ES938's drivers and the measurements of
+two cards together into one picture of the ES1869's processor. Each item
+says whether it was measured or is a hypothesis. "One card" is the card of
+[What one card showed](S3DMEASURE.md#what-one-card-showed), measured through
+record source 7 under Windows 98, and "the Armada's card" the ES1869 of a
+Compaq Armada 1500c, measured under Linux through a VX Pocket from its line
+output ([The Armada's card](S3DMEASURE.md#the-armadas-card)).
+
+* **The matrix** (measured). The processor works on M = (L + R) / 2 and S =
+  (L - R) / 2 and puts L = M + S and R = M - S back together. In stereo it
+  leaves the M as it is, within 0.05 dB on both cards.
+* **The band-pass** (measured). A copy of the S goes through a band-pass
+  with two real poles, near 380 and 540 Hz on one card and 368 and 551 Hz on
+  the Armada's, so its peak is near 450 Hz, and lags the S by 4 to 5 us. The
+  copy is added to the S: the S out is S + g B(S), which the Armada's card
+  follows to within 0.4 dB from 20 Hz to 16 kHz. This is the high-pass of
+  Desper's patent, with a second pole that keeps the copy out of the treble.
+* **The gain** (measured). g is an attenuator in steps of 0.1875 dB, set by
+  an 8-bit counter that mixer register 5Eh reads back (also at 5Fh, DEh and
+  DFh). The counter's full value is 4 times 52h, so each step of 52h is 0.75
+  dB, and at 52h = 3Fh the copy is +16.6 to +16.8 dB at its peak. On the
+  Armada's card the step from 20h to 1Fh is 1.3 dB, the top bit of 52h being
+  0.55 dB off. The counter at 0 leaves the copy 47 dB under its full gain,
+  about 0.25 dB of boost at the peak: the effect is never quite off while it
+  runs. 5Eh can't be written.
+* **The clock** (measured). Mixer register 5Ch bit 7 (also 5Dh) toggles at
+  22049.4 Hz, half of the 44.1 kHz family's clock, and the counter steps on
+  every 16th period of it, 1378.1 times a second at most, which is 258.4 dB
+  a second. Every rate of the effect is that one divided.
+* **Without the limit** (measured). The counter moves to 4 times 52h at
+  1378.1 steps a second, up or down, so a change of 52h glides: one step of
+  52h takes 2.9 ms, 6 dB about 23 ms and the whole range 183 ms. Every write
+  acts at once; nothing needs a reset.
+* **The reset** (measured). 50h bit 2 low, for a few microseconds or for
+  longer, puts the counter to 0, and so does the effect off, 50h bit 3
+  clear, which lets the program through at once. Turning the effect on then
+  fades it in from 0: in 183 ms without the limit, at the fall rate with it
+  (0.92 s with ESS's 94h).
+* **The limit** (measured). With 50h bit 0 set, two comparators watch the S
+  out against two levels, each 54h's or 56h's value over 91.2 times the M,
+  plus 5Ah's fixed part. The counter falls while the S out is over both
+  levels, at 1378.1 / (n + 1) steps a second where n is 58h bits 3:0, and
+  rises while it is under 54h's level made 0.5 dB higher, h + 1 times slower
+  where h is 58h bits 7:4. All ten values of 58h measured on the Armada's
+  card fit these to within 0.5 percent. Between the two levels the counter
+  holds. The S out and the M reach the comparators through high-passes near
+  420 and 460 Hz and envelopes of a few milliseconds, so the bass hardly
+  moves the limit, and a short drum hit is over before the slow rise can
+  follow it.
+* **The limit's speeds, an attack and a release** (measured). 58h sets the
+  limit's two speeds as a compressor sets its attack and release, except
+  that the release is no speed of its own. The counter's clock, 22049.4 Hz
+  over 16, allows at most 1378.1 steps a second. The fall, the attack,
+  divides those by n + 1, and the rise, the release, divides the fall's
+  steps again by h + 1, so the counter rises once in every (n + 1)(h + 1) of
+  the clock's ticks: 258.4 / (n + 1) dB a second down, and 258.4 / ((n + 1)
+  (h + 1)) dB a second up. The high bits therefore set a ratio, a release 1
+  to 16 times slower than the attack, and the low bits move both speeds
+  together. From 94h to 9Ch, n goes from 4 to 12, the fall slows from 51.7
+  to 19.9 dB a second and the rise from 5.17 to 1.99, while their ratio
+  stays 10 to 1. Settings with the same (n + 1)(h + 1) rise at the same
+  speed whatever they fall at: 94h and 49h both rise at 5.17 dB a second,
+  though one falls at 51.7 and the other at 25.8. Both ramps are straight
+  lines in dB. The release starts with the first step after the S out drops
+  under the rise level, with no hold time, and the attack 5 to 10 ms after
+  it rises over the fall level, because the envelopes that the comparators
+  see are late. That lateness makes a fast attack overshoot: at n = 0 the
+  counter falls 1.3 dB under the level it then holds, and creeps back up at
+  the release. After a reset with the limit on, the effect fades in at the
+  attack, never at the release. Session 5 measured all of this through the
+  VX Pocket and the counter at once ([The attack and the
+  release](S3DMEASURE.md#the-attack-and-the-release)).
+* **The monitor** (measured). 50h bit 1 feeds the band-pass with the M
+  instead of the S and drops the program's own S to between -20 and -28 dB,
+  so the S out is the processed M alone, +14.3 dB near 500 Hz with 52h =
+  3Fh. Without the limit this is a fixed filter, the same over time and over
+  18 dB of level. With the limit, its gain follows the M's level, and the M
+  around 500 Hz drops with it, by up to 5.7 dB, so in this mode the
+  processed path reaches the M too.
+* **Hypotheses.** The attenuator is most likely a resistor ladder switched
+  by the counter, whose top bit carries the larger error. CAP3D, the
+  ES1869's only pin for the effect, is most likely the band-pass's capacitor
+  or the processed path's coupling capacitor, since the detectors and the
+  gain run on the clock and need none. What the comparators compare is an
+  envelope of each signal, as Desper's patent has rectified sum and
+  difference signals, but its circuit wasn't measured.
 
 ## Sources
 
