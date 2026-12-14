@@ -171,5 +171,12 @@ int vxd_ext_take_dsp(void);
 // start that its ESFMOPL3.DRV is there (VXD_MIDI_OPL3)
 #define VXD_MIDI_OPL3 0x0001
 int vxd_ext_midi(u16 *drivers);
+// 0410 (1.32): n samples (1 to VXD_STREAM_MAX) of the 3-D processor's
+// output into buf, 4 bytes each as mixer 5Eh gives them (L's low and high
+// byte, then R's), each read right after a rising edge of the processor's
+// clock with pace, else as quickly as the port allows; *late = the samples
+// read without their edge, when the clock didn't come
+#define VXD_STREAM_MAX 256
+int vxd_ext_stream(u8 ESS_FAR *buf, unsigned n, int pace, unsigned *late);
 
 #endif /* VXDAPI_H */

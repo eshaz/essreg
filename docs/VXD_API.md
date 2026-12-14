@@ -97,6 +97,7 @@ The Class column tells how safe a function is to call:
 | 040D | essext  | ownership      | Take the DSP from a DOS box to record  |
 | 040E | essext  | info           | MIDI drivers declared to Windows       |
 | 040F | essext  | info           | Windows' clock, for a DOS program      |
+| 0410 | essext  | info           | The 3-D processor's output, a burst    |
 
 `ES1869.DRV` uses group 0, including 0006, 0007, 0009 and 000B, and group 2.
 `ESFM.DRV` uses group 1, and 040E of the rebuilt driver's group 4, and
@@ -304,9 +305,9 @@ in another VM, or the driver's own interrupt code.
 
 The functions have these inputs and outputs:
 
-* **0400** takes nothing and returns AX = 0131h (version 1.31), BX = the
+* **0400** takes nothing and returns AX = 0132h (version 1.32), BX = the
   feature bits (FFFFh with every change on), CX = the SYSTEM.INI settings
-  and DX = the number of functions (16).
+  and DX = the number of functions (17).
 * **0401** takes BL = a mixer register and returns AL = its value.
 * **0402** takes BL = a mixer register and BH = the value.
 * **0403** takes BL = a controller register (A0h-BFh) and returns AL = its
@@ -352,6 +353,24 @@ The functions have these inputs and outputs:
   the VM's BIOS ticks come as Windows hands it its timer interrupts, late at
   times, and checks it against eight of those ticks first. Version 1.28 and
   earlier answer with CF set.
+* **0410** takes BX = a number of samples (1 to 256), AL = flags and ES:DI =
+  a buffer of 4 bytes a sample, and reads that many samples of the 3-D
+  processor's output into it: L's low and high byte, then R's, offset
+  binary, as mixer 5Eh gives them with 5Ch bit 5 set. It returns AX = the
+  samples and DX = the samples it read without waiting for the clock (see
+  below). ess3d's panel reads its STREAM card this way. A read of 5Ch starts
+  a sample at L's low byte, and each read of 5Eh moves one byte on. Nothing
+  latches: each byte comes from the conversion current at its read, on the
+  processor's clock of 22049.5 Hz, which 5Ch bit 7 shows as a square wave.
+  With AL bit 0 set, each sample waits for a rising edge of that bit and is
+  read right after it, so the samples are conversions of their own, one
+  after another, a period apart. Without it they follow each other as
+  quickly as the port allows, about 7 us apart. A wait that sees no edge in
+  200 reads of 5Ch gives up, and the rest of the samples follow without
+  waiting. Each sample's reads, with its wait, run with interrupts off, for
+  about 50 us at most, and the function puts back the mixer index and 5Ch's
+  bits 6-0. Reading the output changes nothing in the sound. Version 1.31
+  and earlier answer with CF set.
 
 The controller registers (0403, 0404) are reached through the DSP's command
 channel. Both functions first wait until the DSP is idle, for up to 2000h

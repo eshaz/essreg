@@ -33,7 +33,8 @@ int ess3d_regs(void) {
     nregs = 0;
     for (f = 0; f < F_COUNT && nregs < ESS3D_MAX_REGS; f++)
       if (!strncmp(ess_fields[f].key, "fx.3d.", 6) && f != F_3D_EN &&
-          f != F_3D_RUN && f != F_3D_MONO && f != F_3D_LIMIT && f != F_3D_LEVEL)
+          f != F_3D_RUN && f != F_3D_MONITOR && f != F_3D_LIMIT &&
+          f != F_3D_LEVEL && ess_fields[f].tier != T_RO)
         reg_fields[nregs++] = f;
   }
   return nregs;
@@ -157,7 +158,7 @@ static void bad_level(struct ess3d_cmd *c, const char *cmd, const char *arg) {
     sprintf(text, "%s %.20s", cmd, arg);
   else
     strcpy(text, cmd);
-  fail(c, "%s: the level is 0 to 63, or 0%% to 100%%", text);
+  fail(c, "%.20s: the level is 0 to 63, or 0%% to 100%%", text);
 }
 
 // a switch, without its / or -
@@ -178,7 +179,7 @@ static void switch_word(char *w, struct ess3d_cmd *c) {
   } else if (arg && (!strcmp(w, "base") || !strcmp(w, "cfg"))) {
     v = strtoul(arg, &end, 16);
     if (!*arg || *end || v > 0xFFFF)
-      fail(c, "/%s= needs a port in hex", w);
+      fail(c, "/%.8s= needs a port in hex", w);
     else if (w[0] == 'b')
       c->audio_base = (u16)v;
     else
@@ -193,6 +194,11 @@ static void switch_word(char *w, struct ess3d_cmd *c) {
       fail(c, "/log= needs a file name", "");
     strncpy(c->log, arg, sizeof(c->log) - 1);
     c->log[sizeof(c->log) - 1] = 0;
+  } else if (arg && !strcmp(w, "shot")) {
+    if (!*arg)
+      fail(c, "/shot= needs a file name", "");
+    strncpy(c->shot, arg, sizeof(c->shot) - 1);
+    c->shot[sizeof(c->shot) - 1] = 0;
   } else if (arg && !strcmp(w, "t")) {
     v = strtoul(arg, &end, 10);
     if (!*arg || *end || v < 100 || v > 60000)
@@ -312,21 +318,22 @@ int ess3d_parse(const char *line, struct ess3d_cmd *c) {
         }
       }
       continue;
-    } else if (!strcmp(word, "limit") || !strcmp(word, "mono") ||
-               !strcmp(word, "model")) {
-      // an undocumented bit: on, off or toggle; model is mono's old name
+    } else if (!strcmp(word, "limit") || !strcmp(word, "monitor") ||
+               !strcmp(word, "mono") || !strcmp(word, "model")) {
+      // an undocumented bit: on, off or toggle; mono and model are the
+      // monitor's old names
       after = next_word(p, arg, sizeof(arg));
       if (after)
         lower(arg);
       if (!after ||
           (strcmp(arg, "on") && strcmp(arg, "off") && strcmp(arg, "toggle"))) {
-        fail(c, "%s needs on, off or toggle", word);
+        fail(c, "%.40s needs on, off or toggle", word);
         if (after)
           p = after;
         continue;
       }
       p = after;
-      a->op = word[0] == 'l' ? ESS3D_LIMIT : ESS3D_MONO;
+      a->op = word[0] == 'l' ? ESS3D_LIMIT : ESS3D_MONITOR;
       a->arg = (s8)(arg[1] == 'n' ? 1 : arg[1] == 'f' ? 0 : 2);
     } else if (!strcmp(word, "reg")) {
       // reg XX YY, both in hex
@@ -370,7 +377,10 @@ int ess3d_parse(const char *line, struct ess3d_cmd *c) {
   }
   if (c->measure && (c->nact || c->tray || c->exit))
     fail(c, "measure goes alone, without other commands", "");
-  if (!c->nact && !c->tray && !c->exit && !c->measure)
+  // the shot draws the setting after the commands, and ends
+  if (c->shot[0] && (c->tray || c->exit || c->measure))
+    fail(c, "/shot= goes without tray, exit or measure", "");
+  if (!c->nact && !c->tray && !c->exit && !c->measure && !c->shot[0])
     fail(c, "no command", "");
   return c->err[0] ? -1 : 0;
 }
@@ -385,7 +395,7 @@ int ess3d_read(struct ess3d_state *s) {
     return err;
   s->run = cat_get(&ess_fields[F_3D_RUN], raw);
   s->limit = cat_get(&ess_fields[F_3D_LIMIT], raw);
-  s->mono = cat_get(&ess_fields[F_3D_MONO], raw);
+  s->monitor = cat_get(&ess_fields[F_3D_MONITOR], raw);
   err = ess_field_read(F_3D_LEVEL, &s->level, 0);
   for (i = 0; err == 0 && i < ess3d_regs(); i++)
     err = ess_field_read(reg_fields[i], &s->reg[i], 0);
@@ -436,7 +446,7 @@ static int defaults(struct ess3d_state *s) {
   int i, v, err = set(F_3D_LIMIT, &s->limit, 0);
 
   if (err == 0)
-    err = set(F_3D_MONO, &s->mono, 0);
+    err = set(F_3D_MONITOR, &s->monitor, 0);
   if (err == 0)
     err = turn_on(s);
   if (err == 0)
@@ -501,8 +511,9 @@ static int apply(const struct ess3d_action *a, struct ess3d_state *s) {
   case ESS3D_LIMIT:
     return set(F_3D_LIMIT, &s->limit,
                (u8)(a->arg == 2 ? !s->limit : a->arg != 0));
-  case ESS3D_MONO:
-    return set(F_3D_MONO, &s->mono, (u8)(a->arg == 2 ? !s->mono : a->arg != 0));
+  case ESS3D_MONITOR:
+    return set(F_3D_MONITOR, &s->monitor,
+               (u8)(a->arg == 2 ? !s->monitor : a->arg != 0));
   case ESS3D_REG:
     return set_reg(a->reg, a->value, s);
   case ESS3D_DEFAULTS:
@@ -527,9 +538,65 @@ int ess3d_run(const struct ess3d_cmd *c, struct ess3d_state *s) {
     return err;
   if (s->enable != want.enable || s->run != want.run ||
       s->level != want.level || s->limit != want.limit ||
-      s->mono != want.mono || memcmp(s->reg, want.reg, sizeof(s->reg)))
+      s->monitor != want.monitor || memcmp(s->reg, want.reg, sizeof(s->reg)))
     return ESS3D_MISMATCH;
   return 0;
+}
+
+int ess3d_set_level(struct ess3d_state *s, u8 level) {
+  u8 got;
+  int err = ess_field_write(F_3D_LEVEL, level, 0);
+
+  if (err == 0)
+    err = ess_field_read(F_3D_LEVEL, &got, 0);
+  if (err < 0)
+    return err;
+  s->level = got;
+  return got == level ? 0 : ESS3D_MISMATCH;
+}
+
+int ess3d_set_byte(struct ess3d_state *s, u8 addr, u8 value) {
+  const struct ess_field *f = 0;
+  u8 bits = reg_bits(addr);
+  int i, raw = 0, err;
+
+  for (i = 0; i < ess3d_regs(); i++)
+    if (ess3d_reg_addr(i) == addr)
+      f = &ess_fields[reg_fields[i]];
+  if (!f || !cat_writable(f, 0))
+    return -ESSIO_ETIER;
+  // where the fields cover the whole register there is nothing to keep,
+  // so nothing to read first: 58h's fall and rise go in one write
+  if (bits != 0xFF) {
+    raw = ess_read(f->reg);
+    if (raw < 0)
+      return raw;
+  }
+  err = ess_write(f->reg, (u8)((raw & ~bits) | (value & bits)));
+  if (err < 0)
+    return err;
+  raw = ess_read(f->reg);
+  if (raw < 0)
+    return raw;
+  for (i = 0; i < ess3d_regs(); i++)
+    if (ess3d_reg_addr(i) == addr)
+      s->reg[i] = cat_get(&ess_fields[reg_fields[i]], (u8)raw);
+  return (raw ^ value) & bits ? ESS3D_MISMATCH : 0;
+}
+
+void ess3d_tmp_name(const char *path, char *out, unsigned size) {
+  char *name = out, *s, *dot;
+
+  strncpy(out, path, size - 5);
+  out[size - 5] = 0;
+  // a dot in a folder's name is no extension
+  for (s = out; *s; s++)
+    if (*s == '\\' || *s == '/' || *s == ':')
+      name = s + 1;
+  dot = strrchr(name, '.');
+  if (dot)
+    *dot = 0;
+  strcat(out, ".$$$");
 }
 
 void ess3d_text(const struct ess3d_state *s, char *buf, unsigned size) {
@@ -538,7 +605,7 @@ void ess3d_text(const struct ess3d_state *s, char *buf, unsigned size) {
   sprintf(tmp, "3-D %s%s, level %u of %d%s%s", s->enable ? "on" : "off",
           s->enable && !s->run ? ", held in reset" : "", s->level,
           ess3d_level_max(), s->limit ? ", limit on" : "",
-          s->mono ? ", mono on" : "");
+          s->monitor ? ", monitor on" : "");
   strncpy(buf, tmp, size - 1);
   buf[size - 1] = 0;
 }

@@ -273,6 +273,22 @@ int vxd_ext_midi(u16 *drivers) {
   return err;
 }
 
+int vxd_ext_stream(u8 ESS_FAR *buf, unsigned n, int pace, unsigned *late) {
+  vxd_regs r;
+  int err;
+
+  if (n < 1 || n > VXD_STREAM_MAX)
+    return ESSHW_EPARAM;
+  regs_init(&r);
+  r.eax = pace ? 1 : 0;
+  r.ebx = n;
+  SET_ESDI(&r, buf);
+  err = vxd_call(ESSX_STREAM, &r);
+  if (!err && late)
+    *late = (u16)r.edx;
+  return err;
+}
+
 int vxd_ext_owners(struct vxd_owners *o) {
   vxd_regs r;
   int err;

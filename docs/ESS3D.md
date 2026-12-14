@@ -1,0 +1,652 @@
+# ess3d
+
+ess3d controls the 3-D effect of the ESS ES1869 sound chip, the stereo
+enhancement that ESS calls the Spatializer. It runs in Windows 98 and in
+Linux, and it offers every control the chip has: the switch and the level
+that ESS documents, and the limit and the monitor, which this project found
+by measuring the chip.
+
+The effect widens a stereo recording by strengthening what differs between
+its two channels. Instruments panned toward either speaker seem to come from
+beyond it, while voices and instruments in the middle keep their place.
+
+* Switch the effect and set its level from the command line, or from a key.
+* Follow the effect from the taskbar, where the tray icon shows whether the
+  effect is heard and changes color as the limit holds it back.
+* Adjust every setting on one panel, which draws the signal path as it was
+  measured and graphs what each setting does while you move it, the same in
+  Windows 98 and in Linux.
+* Measure what each setting does to the sound, without a microphone.
+
+This manual is also ess3d's Windows help file, `ESS3D.HLP`, which the tray
+icon and the panel open, and its man page in Linux.
+
+---
+
+* [How the effect works](#how-the-effect-works)
+* [Installing](#installing)
+* [The tray icon](#the-tray-icon)
+* [The 3-D panel](#the-3-d-panel)
+* [The command line](#the-command-line)
+* [Assigning commands to keys](#assigning-commands-to-keys)
+* [Measuring the effect](#measuring-the-effect)
+* [Running ess3d in Linux](#running-ess3d-in-linux)
+* [Files](#files)
+* [Troubleshooting](#troubleshooting)
+
+---
+
+## How the effect works
+
+A stereo signal can be described as two parts: the mid, which is what both
+channels share, and the side, which is how they differ. The effect forms the
+mid and the side from the left and right channels, adds to the side a copy
+of the side that a band-pass filter near 450 Hz has shaped, and then forms
+left and right again from the mid and the enlarged side. Because only the
+side is processed, a sound in the center keeps its place and its level, and
+only the width of the stereo image grows.
+
+LEVEL sets how much of the filtered copy is added. The limit keeps a wide
+passage from overwhelming the middle. It compares the widened side with the
+mid, lowers the copy's gain while the side is too strong, and raises it
+again once the passage is over, each at a rate of its own. MONITOR lets you
+listen to the effect by itself. With MONITOR on, the filter takes the mid
+instead of the side, and the program's own side falls away, so that what you
+hear is what the effect adds.
+
+ESS's data sheet describes only the switch and the level. ESS's drivers set
+the other registers to fixed values, so everything this manual says about
+them was established by measurement. [SPATIALIZER.md](SPATIALIZER.md)
+explains how the processor works, and [S3DMEASURE.md](S3DMEASURE.md) how it
+was measured.
+
+## Installing
+
+### Installing in Windows 98
+
+ess3d runs in Windows 95 and 98, with ESS's driver or with the rebuilt
+`ES1869.VXD` of this project.
+
+1. Copy `ESS3D.EXE`, `ESS3DDD.DLL` and `ESS3D.HLP` from the `build` folder
+   to a folder of their own, such as `C:\ESSREG`. Keep the three together,
+   because ess3d opens its help file and its DirectDraw helper from its own
+   folder.
+2. To have the tray icon at every start of Windows, create a shortcut with
+   the command line `C:\ESSREG\ESS3D.EXE tray` in the Start menu's
+   *Programs* > *StartUp* folder.
+
+The rebuilt driver lets ess3d read the effect's live gain, which the tray
+icon's colors and the panel's REDUCTION display, and it lets the icon follow
+the 3-D settings of the Windows mixer. With ESS's driver, ess3d can't reach
+the card while a DOS program holds the sound device, and it says so instead
+of changing anything. Before you copy a newer `ESS3D.EXE` over the old one,
+close the tray icon, as [Troubleshooting](#troubleshooting) explains.
+
+### Installing in Linux
+
+ess3d needs the snd-es1869 driver, and X11 for its window.
+
+1. Build it with `make -C src/lnx`, or with `make -C src/lnx NO_X11=1` for a
+   build without X11, which draws on the console's framebuffer alone.
+2. Install ess3d and its man page in `/usr/local` with
+   `sudo make -C src/lnx install`. This also puts the panel in the desktop's
+   menu, as *ES1869 3-D* among the sound programs, with its icon, and
+   `sudo make -C src/lnx uninstall` takes it all out again.
+
+## The tray icon
+
+`ess3d tray` places an icon in the taskbar's notification area, next to the
+clock. The icon is a small cube, drawn in the colors of Windows 98's bevels:
+its top and its front take the color that reports the state of the effect,
+its right side is always the gray of the bevel's shadow, and its tooltip
+gives the full setting.
+
+| Color        | What it means                                  |
+|--------------|------------------------------------------------|
+| Silver       | The effect is off, or held in reset.           |
+| Green        | The effect is on, and heard.                   |
+| Yellow-green | The limit holds the effect down by up to 2 dB. |
+| Yellow       | The limit holds it down by up to 4 dB.         |
+| Amber        | The limit holds it down by up to 7 dB.         |
+| Orange       | The limit holds it down by up to 11 dB.        |
+| Red          | The limit holds it down by more than 11 dB.    |
+
+The top is white while the effect is off, and a paler shade of the front
+otherwise.
+
+The limit's colors need the rebuilt `ES1869.VXD`, through which ess3d reads
+the live gain four times a second while the limit is on.
+
+A left click on the icon opens the 3-D panel, and a second click closes it.
+A right click opens the icon's menu:
+* *Open panel* opens the panel.
+* *Help* opens this manual.
+* *Close tray icon* removes the icon and ends ess3d's tray.
+
+A second `ess3d tray` opens or closes the panel of the icon that is already
+there, so the same command serves on a key as well. The icon follows ess3d's
+commands and essctl's 3-D settings at once. With the rebuilt driver it also
+reads the setting every 3 seconds, so that it follows the Windows mixer too.
+
+The tray icon needs Windows 95 or later, because ess3d is a 16-bit program
+and reaches the notification area through Windows 95's 32-bit shell.
+
+## The 3-D panel
+
+The panel holds every setting of the effect in a window of 240 by 463
+pixels, which ess3d draws itself, so that it looks the same in Windows 98 as
+in Linux. Its parts follow the sound through the effect, from the top:
+* The signal-flow diagram, which shows the path of the sound through the
+  effect as it was measured. The block of the control under the pointer
+  lights up.
+* The effect bar, with the power button, MONITOR and DEFAULTS.
+* The FREQ graph of what the effect does at each frequency, with PEAK, GAIN
+  and DELAY below it.
+* LEVEL.
+* The limit, with its switch, REDUCTION, the LIMIT and TIME graphs, its
+  three levels and its two rates.
+* The output, read from the chip, with its switch STREAM, the SCOPE
+  goniometer, the LEVELS of left and right, CORR, PEAK and WIDTH.
+* The status strip, with TIPS.
+
+The diagram draws the effect as it was measured: the matrix that forms the
+mid and the side from left and right, the band-pass that takes the side (or
+the mid, with MONITOR), its gain, which LEVEL sets and the limit's loop
+moves, the sum, and the matrix that forms left and right again. The graphs
+show a model of the chip as measured, on a green phosphor screen, and they
+follow the sliders as you move them. Every change goes to the chip at once,
+and the panel then shows the setting as the chip returned it.
+
+### Working the panel
+
+Each slider has its readout to its left. Click or drag to set it, or turn
+the mouse wheel over it, which moves it one step a notch, up as the wheel
+turns away from you. The panel answers the keyboard as well:
+
+| Key          | What it does                                   |
+|--------------|------------------------------------------------|
+| Arrow keys   | Move through the panel's rows, and along a row |
+| Left, Right  | On a slider, step it                           |
+| PgUp, PgDn   | Move the slider by an eighth of its range      |
+| Home, End    | Move the slider to its ends                    |
+| Space, Enter | Press the button, or tick the box              |
+| F1           | Show the help of the part that has the focus   |
+| F1 again     | Open this manual at that part, in Windows      |
+| Esc          | Close the panel                                |
+
+The panel also closes when you click somewhere else, or click the tray icon
+again.
+
+With TIPS ticked, the help of the part under the pointer appears once the
+pointer rests on it. Each block of the diagram has help of its own, with
+what it does and its measured values. ess3d keeps TIPS as you leave it, in
+`ESS3D.INI` in the Windows folder, or in `~/.config/ess3d.conf` in Linux.
+
+### Setting up the effect
+
+1. Press DEFAULTS for ESS's setting: the effect on, LEVEL at the top and the
+   limit off.
+2. Play music you know well, with voices and instruments placed across the
+   stereo image.
+3. Turn MONITOR on, so that you hear only what the effect adds. Move LEVEL
+   until the added sound is as strong as you like, then turn MONITOR off
+   again.
+4. If wide passages now overwhelm the middle, turn the limit on. Lower FALL
+   LEVEL until the limit holds them back, which REDUCTION shows, and set
+   RISE LEVEL a little below it.
+5. Set the limit's attack with FALL RATE, and with RISE RATE how many times
+   more slowly the width returns, as [The limit's attack and
+   release](#the-limits-attack-and-release) explains. A slow return keeps
+   the stereo image steady.
+6. Raise FIXED LEVEL to keep more width in quiet passages.
+
+### The limit's attack and release
+
+The limit moves the effect's gain as a compressor does. FALL RATE is its
+attack, the speed at which it pulls the gain down once the side out grows
+too strong, and RISE RATE is its release, the speed at which the gain
+returns once the side has fallen back. Both move the gain in straight
+slopes, measured in dB a second, and the release begins as soon as the side
+drops, without any hold time.
+
+RISE RATE doesn't set a speed of its own. It sets how many times slower the
+release is than the attack, from 1 to 16 times, because the chip derives the
+release by dividing the attack's clock once more. Moving FALL RATE therefore
+changes both speeds while their ratio stays, and the readout of RISE RATE,
+which shows the release in dB a second, moves with it. Recordings of the
+chip's output confirm this: settings that differ in both halves but give the
+same release do rise at the same speed.
+
+ESS's setting and three others, as the readouts show them:
+* ESS's 94h: an attack of 51.7 dB a second, and a release 10 times slower,
+  at 5.17 dB a second. The limit pulls the effect down 10 dB in 0.2 s and
+  brings it back in 1.9 s.
+* 49h: half that attack, 25.8 dB a second, and a release 5 times slower,
+  which comes to the same 5.17 dB a second.
+* F0h: the fastest attack, 258 dB a second, with a release 16 times slower,
+  at 16.2 dB a second. An attack this fast overshoots by about 1.3 dB,
+  because the limit's detector reacts a few milliseconds late.
+* 0Fh: the slowest attack, 16.2 dB a second, with a release just as fast.
+
+`ess3d reg 58 94` sets both at once: the attack in the low digit and the
+ratio in the high one.
+
+### Watching the output
+
+The last section of the panel shows what the processor puts out. The ES1869
+samples the 3-D processor's left and right output on the effect's own 22 kHz
+clock, for the limit's level detectors, and mixer register 5Eh reads those
+samples back while 5Ch bit 5 is set. ess3d reads a burst of them up to 25
+times a second while the panel shows. It sets the bit for the burst alone
+and clears it after, so the sound never changes, and other programs still
+find the effect's gain at 5Eh. STREAM switches the reading off, and ess3d
+keeps the switch as you leave it, beside TIPS.
+
+SCOPE is a goniometer, the stereo meter of broadcast and mastering desks.
+The mid points up and the side across, so a mono program stands as an
+upright line, a wide one spreads into a broad figure, and channels opposed
+in phase lay it on its side. Watch it as you move LEVEL: the figure widens
+as the effect lifts the side. The trace glows and fades over 0.4 s, and its
+gain follows the level, up to 24 dB, which its corner shows.
+
+LEVELS shows each channel's VU level, averaged over 0.3 s, with its peak
+held for 1.5 s. The scale is the processor's own: 0 dB is its full scale,
+where its output clips, and the top 6 dB light orange as a warning. Where a
+full-scale input from the DAC lands on it depends on the mixer's settings, a
+few dB below the top. Because the effect adds to the side, the output can
+come nearer the clip than the input alone would bring it. CORR shows how
+alike left and right are, from +1 for mono through 0 to -1, and WIDTH gives
+the side's level against the mid's.
+
+The samples come from the chip's own converter, so they show the processor's
+work before the master volume and the line out. They are not studio grade.
+The converter runs at 22 kHz and adds noise about 16 dB under the signal,
+and each word comes from the sample current as it is read, so a pair whose
+left and right words fall either side of a new sample mixes two moments.
+Program with much treble then shows as a little haze around the figure and
+reads a little wider than it is, while bass and voices draw true.
+
+ess3d works out the meters and draws the figure with the processor's MMX
+instructions where it has them, as the Celeron in the Armada does, which MMX
+in the scope's corner shows; elsewhere it does the same work without them.
+
+The rebuilt `ES1869.VXD`, from version 1.32, reads each burst itself, one
+sample at each tick of the processor's clock, so the samples follow one
+another as the processor made them and the scope draws the waveform whole. A
+burst of 64 takes it about 3 ms, where a burst read a register at a time
+takes 7 ms for twice the samples, scattered. In Windows, `ESS3DDD.DLL` puts
+the scope on the screen through DirectDraw, so the display card copies it,
+and paces the panel 25 times a second. Without the helper, ess3d draws
+through Windows' own graphics and paces itself on Windows' timers, about 18
+times a second with the rebuilt driver and 9 without it. In Linux, the panel
+reads through the driver's register hwdep, where writing 5Ch takes the
+driver's `regs_write` parameter and root, as for any register without a
+control, and the status strip says so when they are missing. In X11 it hands
+the server its frames through shared memory where the server allows it.
+
+### The parts of the panel
+
+Each part of the panel has help of its own, which appears in a bubble as
+[Working the panel](#working-the-panel) describes. The texts follow in the
+panel's order from the top, with the blocks of the diagram beneath it.
+
+* *SIGNAL FLOW*: Traces the sound through the effect as it was measured.
+  Left and right become the mid and the side, a band-passed copy of the side
+  is added back at a gain that LEVEL sets and the limit moves, and the mid
+  and the new side become left and right again. Rest the pointer on a block
+  to learn what it does. The block of the control under the pointer lights
+  up, and a dim block is out of use, as LIMIT is while the limit is off. In
+  bypass the whole path dims, and the orange line carries the sound around
+  it untouched. Its blocks, in the order the signal meets them:
+  * *M/S MATRIX*: Forms the mid and the side from left and right: M = (L +
+    R) / 2, what the two speakers share, and S = (L - R) / 2, how they
+    differ. Each takes both inputs, and the minus marks the one subtracted.
+    Only the side is processed, and the mid goes on to the L/R matrix
+    untouched.
+  * *MONITOR*: Chooses what the band-pass takes, as MONITOR sets it (50h bit
+    1): the side, or the mid with MONITOR on. The input not taken is dotted.
+    With the mid, the side out is the effect's output alone, to listen to
+    while setting the effect up. The limit then sees the processed mid and
+    acts differently, and the mid itself changes a little, by up to 1.3 dB,
+    and by up to 5.7 dB near 500 Hz with the limit on.
+  * *SIDE*: Carries the program's own side to the sum, which keeps the
+    stereo of the recording as it came. MONITOR cuts it, and it shows
+    dotted. The program's side then drops by 20 to 28 dB, as measured,
+    though not all the way.
+  * *BAND-PASS*: This filter is fixed in the chip. Its two real poles lie
+    near 380 and 540 Hz (368 and 551 Hz on a second card), so it peaks near
+    450 Hz and passes little bass or treble. It is the high-pass of Desper's
+    patent with a second pole, and the FREQ graph, PEAK and DELAY show it.
+  * *LEVEL*: This is the gain of the band-passed copy, an attenuator in
+    steps of 0.1875 dB that a counter sets, which the chip reads back at
+    5Eh. Without the limit, the counter goes to 4 times LEVEL (52h), +16.8
+    dB at the peak at the top, at 1378 steps a second on the effect's
+    22049.4 Hz clock, so a change glides at 258 dB a second. The limit below
+    moves it down and up.
+  * *LIMIT*: This loop moves the gain while the limit is on (50h bit 0). It
+    watches the side out against the mid, both through high-passes near 420
+    and 460 Hz with envelopes of a few ms, so that voices drive it and bass
+    hardly does. Above FALL LEVEL it lowers the gain at FALL RATE, below
+    RISE LEVEL it raises it at RISE RATE, and in between it holds. While the
+    limit is off, the loop is dim, and the gain stays at LEVEL.
+  * *SUM*: Adds the band-passed copy to the side: S out = S + g B(S), with g
+    the gain and B the band-pass, which follows the measured response within
+    0.4 dB from 20 Hz to 16 kHz. With MONITOR on, the processed mid is all
+    that remains.
+  * *L/R MATRIX*: Forms left and right again from the mid and the side out:
+    L = M + S out and R = M - S out. Each output takes both, so what the
+    speakers share keeps its place, within 0.05 dB, and only the difference
+    between them grows.
+* *EFFECT*: Switches the 3-D effect on and off (50h bits 3 and 2). Switching
+  it on resets the effect, which then fades in over about 0.2 s. While it is
+  off, the sound passes through untouched.
+* *MONITOR*: Switches the effect monitor (50h bit 1), which feeds the
+  band-pass with the mid, L+R, and drops the program's own side by 20 to 28
+  dB, so that the side out carries the effect's output alone. Listen with it
+  on to hear what LEVEL, the band-pass and the limit do to the sound, and
+  tune them. With it off, they act on the program's side again. While it is
+  on, the limit sees the processed mid, so it holds the gain differently.
+* The *FREQ* graph: Plots what the effect does at each frequency, from a
+  model of the chip as measured: the side out against the side in (S>S), or
+  against the mid with MONITOR on (M>S), from 50 Hz to 12.8 kHz, at the gain
+  the limit holds. The lit area lies between the curve and 0 dB, the level
+  that came in. With the limit on, the dashed curve shows the FULL gain, as
+  it would be without the limit. The triangle marks the band-pass's peak,
+  which PEAK, GAIN and DELAY read out.
+* *PEAK*: Shows the frequency at which the band-pass peaks. The filter
+  itself is fixed in the chip, and LEVEL sets only how much of it is added.
+* *GAIN*: Shows the side channel's gain at the peak, with LEVEL as set,
+  before the limit acts.
+* *DELAY*: Shows how late the band-passed side emerges at the peak, its
+  group delay.
+* *LEVEL*: Sets how much of the band-passed side is added to the side (52h,
+  the data sheet's 3-D level), from +16.8 dB at the top down in steps of
+  0.75 dB. A change glides at 258 dB a second, so it never clicks.
+* *LIMIT*: Switches the limit (50h bit 0, ESS's 3D Limit), which holds the
+  side out under a level set against the mid by lowering the band-passed
+  side's gain, and raises the gain again when the side drops. ACTIVE lights
+  while it holds the gain down.
+* *REDUCTION*: Shows how far the limit holds the gain under LEVEL at this
+  moment, as the chip reports it (5Eh, in steps of 0.1875 dB), on a lit bar
+  24 dB across. ACTIVE lights while it is above 0.
+* The *LIMIT* graph: Plots the limit's levels from the measured model: the
+  levels of the side out, against the mid, at which the limit acts, for mid
+  levels from -60 to 0 dBFS. Above the FALL line the gain falls, below the
+  RISE line it rises, and in the lit band between them it holds. FIXED LEVEL
+  lifts both lines where the mid is quiet.
+* The *TIME* graph: Plots the limit over time from the measured model: the
+  side out against the mid over 4 s, when the program's side drops by 12 dB
+  at 1 s, the dashed line. The lit area is the side out. With the limit on,
+  the gain first falls (FALL) until the side out is under FALL LEVEL, and
+  rises again after the drop (RISE), at the rates set below.
+* *FALL LEVEL*: The gain falls while the side out is above this level, which
+  is set against the mid (56h).
+* *RISE LEVEL*: The gain rises while the side out is below this level, which
+  is set against the mid (54h).
+* *FIXED LEVEL*: Adds a fixed level, in dBFS, to both of the limit's levels,
+  so that quiet passages keep more width (5Ah). At none, the levels follow
+  the mid alone.
+* *FALL RATE*: Sets the limit's attack, how fast it lowers the gain: 258.4
+  dB a second over n + 1, for n in 58h bits 3 to 0, fastest at the left. The
+  release follows it, as RISE RATE is a fraction of it.
+* *RISE RATE*: Sets the limit's release as a fraction of the attack: the
+  gain comes back at the fall rate divided by this setting plus 1 (58h bits
+  7 to 4). Its readout therefore moves with FALL RATE, while the setting
+  itself stays put.
+* *DEFAULTS*: Puts back ESS's settings: LEVEL at the top, MONITOR off, LIMIT
+  off, and the limit's levels and rates as ESS's drivers set them.
+* *TIPS*: Shows what a part of the panel does when the pointer rests on it,
+  as this bubble does. With TIPS off the help stays hidden, but F1 still
+  shows it for the part that has the focus, and in Windows F1 again opens
+  the manual there. ess3d remembers the setting.
+* *STREAM*: Reads what the processor puts out, as the chip itself sees it:
+  mixer register 5Eh, with 5Ch bit 5 set, gives left and right after the
+  effect and the limit, before the master volume, on the effect's own 22 kHz
+  clock. While the panel shows, ess3d reads a burst of them up to 25 times a
+  second and puts 5Ch back after each, so the sound never changes. Switch it
+  off to leave the chip alone. ess3d remembers the setting.
+* *SCOPE*: Draws the output as a goniometer: the mid points up and the side
+  across, with left on the upper left diagonal and right on the upper right
+  one. A mono program draws an upright line, a wide one a broad figure, and
+  a figure lying on its side has its channels opposed in phase. The trace
+  glows and fades over 0.4 s. Its gain follows the level, up to 24 dB, shown
+  at the lower right, and MMX at the lower left says the MMX code draws it.
+* *LEVELS*: Shows left's and right's levels against the processor's own full
+  scale, where its output clips, so that 0 dB is the end of its room and the
+  top 6 dB light orange. Each bar is the VU level, an average over 0.3 s,
+  and its bright mark the peak, which holds for 1.5 s and then falls at 20
+  dB a second. The effect raises the side, so a channel can come nearer the
+  clip than the input alone would bring it.
+* *CORR*: Shows the correlation of left and right: +1 for mono, 0 for
+  unrelated channels and -1 for channels opposed in phase. The effect lowers
+  it as it widens the side, and a reading under 0 warns that a mono listener
+  loses part of the program.
+* *OUT PEAK*: Shows the louder channel's held peak, in dB against the
+  processor's own full scale, where its output clips.
+* *WIDTH*: Shows the side's level against the mid's, in dB: far under 0 for
+  mono, near 0 for unrelated channels, and over 0 where the side outweighs
+  the mid. LEVEL and the limit move it.
+
+## The command line
+
+```
+ess3d [options] command [command...]
+```
+
+ess3d runs its commands in order, so `ess3d on level 40` switches the effect
+on and then sets the level. It shows the new setting for a moment and exits,
+which suits a shortcut's key, or keyboard software that runs a command. In
+Linux, ess3d without a command opens the panel.
+
+### Commands
+
+| Command                     | What it does                             |
+|-----------------------------|------------------------------------------|
+| `on`                        | Switch the effect on, and out of reset   |
+| `off`                       | Switch the effect off, bypassing it      |
+| `toggle`                    | Off if on, on if off or held in reset    |
+| `level N`                   | Set the level, 0 to 63, or `N%` of 63    |
+| `level +N`, `level -N`      | Step it up or down, stopping at 0 and 63 |
+| `up [N]`, `down [N]`        | The same, 4 steps if N is left out       |
+| `reset`                     | Reset the effect, keeping its setting    |
+| `hold`                      | Hold the effect in reset                 |
+| `limit` on, off or toggle   | The limit (mixer 50h bit 0)              |
+| `monitor` on, off or toggle | The monitor (mixer 50h bit 1)            |
+| `reg XX YY`                 | Set register XX (54 to 5A) to YY, in hex |
+| `defaults`                  | Restore ESS's setting                    |
+| `show`                      | Show the setting, and change nothing     |
+| `tray`                      | Start the tray icon, or open its panel   |
+| `exit`                      | Close the tray icon                      |
+| `measure [plan]`            | Measure what each setting does           |
+
+`hold` keeps the effect in reset until `on` or `reset` releases it.
+`defaults` restores what ESS's driver sets when Windows starts: the effect
+on, level 63, the limit off, and 54h to 5Ah at 8Fh, 95h, 94h and 80h. The
+limit and monitor bits don't appear in ESS's data sheet, and `monitor` also
+answers to its old names, `mono` and `model`. `measure` runs alone on the
+command line, and its plan is `quick`, `limit`, `window`, `chirp` or one of
+the registers 54, 56, 58 and 5A, as [Measuring the
+effect](#measuring-the-effect) describes.
+
+### Options
+
+| Option                  | What it does                               |
+|-------------------------|--------------------------------------------|
+| `/q`                    | Show no box and no message box             |
+| `/t=1500`               | Keep the box up for this many milliseconds |
+| `/log=file`             | Append each result to a file, problems too |
+| `/out=file`             | Write the measurement's report to a file   |
+| `/shot=file.bmp`        | Draw the panel into a BMP file, and end    |
+| `/sim`                  | Use a simulated chip instead of the card   |
+| `/base=220`, `/cfg=800` | Use these ports if detection fails         |
+| `/novxd`                | Reach the chip directly, without the VxD   |
+
+With `/q`, problems go to `ESS3D.LOG` next to `ESS3D.EXE`, or to the `/log=`
+file. The measurement's report goes to `ESS3D.TXT` unless `/out=` names
+another file. `/base=` and `/cfg=` give the card's Audio_Base and
+Config_Base in hex. ess3d reaches the card in the same ways as essctl:
+through the register interface of the rebuilt `ES1869.VXD`, directly with
+ESS's driver, or from a simulated chip with `/sim`. Together with `/sim`,
+`/shot=` draws the panel without the card.
+
+In Linux the options are `--x11` and `--fb`, which choose the panel's
+display, `--scale N`, which draws the panel N times as large, `--card NAME`,
+for an ALSA card with another name than `ES1869`, `--sim` and
+`--shot FILE.bmp`.
+
+### The setting box
+
+In Windows, ess3d shows the new setting for 1.5 seconds in a small box at
+the bottom of the screen. The box stays on top of everything else, yet never
+takes the focus from the game or program in front. If the key is pressed
+again while the box is up, the same box shows the newer setting, and a click
+closes it. Full-screen DirectX games draw over the box, so it may not appear
+there, but the setting changes all the same.
+
+A bad command shows a message box with the usage, unless `/q` is given.
+Other problems, such as a missing ES1869, appear in the box for 3 seconds
+and go to the log, so that no message box waits unseen behind a full-screen
+game, and pressing the key again doesn't pile them up.
+
+### Exit codes
+
+| Code | Meaning                                           |
+|------|---------------------------------------------------|
+| 0    | The command worked.                               |
+| 1    | The chip returned other values than were written. |
+| 2    | The command failed.                               |
+| 3    | The command line was bad.                         |
+
+### Examples
+
+```
+ess3d toggle
+ess3d up 8
+ess3d on level 50%
+ess3d limit toggle
+ess3d reg 54 A0
+```
+
+## Assigning commands to keys
+
+In Windows 98, a desktop shortcut can run an ess3d command from a key:
+1. Right-click the desktop and choose *New* > *Shortcut*. Enter the command
+   line `C:\ESSREG\ESS3D.EXE toggle`, and name the shortcut `3-D toggle`.
+2. Right-click the shortcut and choose *Properties*, then click in *Shortcut
+   key* and press a key. Windows combines it with Ctrl+Alt.
+3. Make one shortcut for each command, for example `ess3d up` and
+   `ess3d down` on two more keys, and `ess3d tray` for the panel.
+
+Windows honors shortcut keys only for shortcuts on the desktop or in the
+Start menu. Keyboard software whose keys run programs takes the same command
+lines.
+
+The 3-D controls of the Windows mixer write the same registers as ess3d, and
+the last write wins. ESS's driver names them *Spatializer Enable* and *3D
+Effect*. The mixer doesn't see ess3d's changes, so its controls keep their
+own values, and ESS's driver writes its own 3-D setting back each time it is
+enabled, which happens when Windows starts and when it resumes from standby.
+
+## Measuring the effect
+
+`ess3d measure` finds out what each setting does to the sound, without a
+microphone. It plays test tones on the Audio 2 wave device and records them
+on Audio 1 from record source 7, which is the effect's own output before the
+master volume, so the speakers play the tones only faintly. The measurement
+needs ESS's wave devices, so close any program that plays or records first.
+
+For each setting, ess3d measures how much of a tone in both channels (M) and
+of a tone in opposite phase (S) comes out as M and as S, and in which phase,
+at 11 frequencies from 100 Hz to 10 kHz. Further runs find the level at
+which the limit holds the effect, where panned sounds come out, and how fast
+the limit moves, in dB a second. Glides from 50 Hz to 12.8 kHz give the
+response and its phase in detail, and step runs show how the limit moves.
+The report ends with every property of the effect that the runs reveal.
+
+| Command          | What it runs                                      |
+|------------------|---------------------------------------------------|
+| `measure`        | The full plan, about 8 minutes                    |
+| `measure quick`  | A shorter plan, about 2 minutes                   |
+| `measure limit`  | Each bit of 54h to 5Ah, limit on, about 8 minutes |
+| `measure window` | The limit's two levels, about 4 minutes           |
+| `measure chirp`  | The band-pass, with gliding tones, about 1 minute |
+| `measure 58`     | One register, from 00h to FFh                     |
+
+A window shows the progress, and the report goes to `ESS3D.TXT` next to
+`ESS3D.EXE`, or to the `/out=` file. ess3d puts the mixer back at the end,
+and if the measurement is ended by force, the next ess3d puts it back.
+[S3DMEASURE.md](S3DMEASURE.md#measuring-on-the-card) explains the report.
+
+On the card that this project measured, the band-pass has a zero at 0 Hz and
+poles near 380 and 540 Hz, and 52h sets its gain in steps of 0.75 dB. The
+monitor makes the stereo image from the mono sum. With the limit on, 54h and
+56h each set a level of the side out, the register's value over 91 times the
+mid, plus a fixed part that 5Ah sets. The limit lowers the gain while the
+side out is above both levels and raises it while the side out is below
+54h's, and 58h sets how fast it lowers the gain and how much more slowly it
+raises it again. With the limit off, 54h to 5Ah do nothing.
+
+## Running ess3d in Linux
+
+Without commands, ess3d opens the panel, in an X11 window when `DISPLAY` is
+set and on the console's framebuffer otherwise (`--x11`, `--fb`,
+`--scale N`). It sets the effect through the driver's ALSA controls, so
+other mixers follow its changes, and it reads the live gain through the
+driver's register hwdep. With commands, it runs them as in Windows
+(`ess3d on level 40`). `man ess3d` shows this manual.
+
+## Files
+
+| File                   | What it holds                           |
+|------------------------|-----------------------------------------|
+| `ESS3D.HLP`            | This manual, next to `ESS3D.EXE`        |
+| `ESS3DDD.DLL`          | The panel's helper, next to `ESS3D.EXE` |
+| `ESS3D.INI`            | TIPS and STREAM, in the Windows folder  |
+| `~/.config/ess3d.conf` | TIPS and STREAM, in Linux               |
+| `ESS3D.LOG`            | Problems with `/q`, next to `ESS3D.EXE` |
+| `ESS3D.TXT`            | The measurement's report                |
+
+## Troubleshooting
+
+### Messages
+
+> No ES1869 answered at 220h: use /base=, or /sim to try ess3d without the
+> card
+
+ess3d didn't find the chip at its usual ports. If the card was set up by
+hand, give its Audio_Base and Config_Base in hex with `/base=` and `/cfg=`,
+as Windows' Device Manager shows them, or try ess3d on a simulated chip with
+`/sim`.
+
+> ess3d could not reach the ES1869: the audio device is in use by another
+> program
+
+With ESS's driver, ess3d can't reach the card while a DOS program holds the
+sound device. Close the DOS program, or install the rebuilt `ES1869.VXD`,
+which has no such limit.
+
+> Replaced: start ess3d tray again
+
+The panel's status strip says this when `ESS3D.EXE` was replaced while the
+tray icon ran. Windows starts every ess3d from the copy that is already
+loaded, and not from the new file, so a second `ess3d tray` would still open
+the old panel. Close the icon with *Close tray icon* or `ess3d exit` before
+you copy a new `ESS3D.EXE` over the old one, and start it again afterwards.
+
+> ess3d: hw:ES1869: no 3-D controls (not snd-es1869?)
+
+In Linux, the ALSA card named `ES1869` has no 3-D controls, because another
+driver runs it. Load snd-es1869, or name another card with `--card NAME`.
+
+### Other problems
+
+> The tray icon stays green while the limit holds the effect down.
+
+The limit's colors need the rebuilt `ES1869.VXD`, through which ess3d reads
+the live gain.
+
+> The 3-D setting changes back after Windows starts or resumes.
+
+ESS's driver writes its own 3-D setting back when Windows starts and when it
+resumes from standby. Run `ess3d defaults`, or a command of your own, from
+the StartUp folder.

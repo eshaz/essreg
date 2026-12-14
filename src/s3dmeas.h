@@ -57,7 +57,7 @@
  * The full plan has every run that a property of the effect needs, and
  * the summary ends with the properties, each from the runs that show it:
  * the path's channels, 50h's bits, the boost as a band-pass with a lag,
- * 52h, 54h-5Ah with the limit off, the model with and without the limit,
+ * 52h, 54h-5Ah with the limit off, the monitor with and without the limit,
  * and the limit's levels, rise level, speeds, detector, delay and floor.
  * Other plans give the properties that their runs show.
  *

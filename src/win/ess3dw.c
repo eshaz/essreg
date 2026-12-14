@@ -15,8 +15,9 @@
  *   hold              hold the effect in reset
  *   limit on, off, toggle  the undocumented 3-D limit on the width (50h
  *                     bit 0)
- *   mono on, off, toggle  the undocumented mono mode, stereo made from the
- *                     mono sum (50h bit 1); "model" works too
+ *   monitor on, off, toggle  the effect monitor (50h bit 1): the side out
+ *                     is the effect's output alone; "mono" and "model" work
+ *                     too
  *   reg XX YY         Spatializer register XX (54, 56, 58, 5A) to YY, hex
  *   defaults          what ESS's driver sets when Windows starts
  *   show              change nothing, show the setting
@@ -62,6 +63,7 @@
 
 #include "ess3d.h"
 #include "ess3dms.h"
+#include "ess3dpw.h"
 #include "ess3dtr.h"
 #include "esshw.h"
 #include "winio.h"
@@ -85,7 +87,7 @@ static const char usage[] =
     "ess3d [options] command [command...]\n\n"
     "Commands: on, off, toggle, level N (0 to 63, or N%), level +N, "
     "level -N, up [N], down [N], reset, hold, limit on|off|toggle, "
-    "mono on|off|toggle, reg XX YY (hex), defaults, show, tray, exit, "
+    "monitor on|off|toggle, reg XX YY (hex), defaults, show, tray, exit, "
     "measure [quick|limit|window|chirp|54|56|58|5A]\n\n"
     "Options: /q, /t=1500 (ms), /log=file, /out=file, /sim, /base=220, "
     "/cfg=800, /novxd";
@@ -396,6 +398,14 @@ int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show) {
     return quit(mine, &c, line, 2);
   }
 
+  // the panel to a file, for a look without a screen
+  if (c.shot[0]) {
+    if (pw_shot(c.shot, &s, c.sim ? "Simulated ES1869" : "") < 0) {
+      sprintf(line, "ess3d could not write %.80s", c.shot);
+      return quit(mine, &c, line, 2);
+    }
+    return 0;
+  }
   ess3d_text(&s, text, sizeof(text));
   if (err == ESS3D_MISMATCH) {
     sprintf(line, "The ES1869 did not keep the setting, it returns: %s", text);

@@ -894,19 +894,6 @@ static void sim_step(void) {
     PostMessage(dlg, WM_M_SIM, 0, 0);
 }
 
-// "C:\ESS\ESS3D.TXT" gives "C:\ESS\ESS3D.$$$"
-static void tmp_name(const char *path, char *out, unsigned size) {
-  char *dot, *slash;
-
-  strncpy(out, path, size - 5);
-  out[size - 5] = 0;
-  dot = strrchr(out, '.');
-  slash = strrchr(out, '\\');
-  if (dot && (!slash || dot > slash))
-    *dot = 0;
-  strcat(out, ".$$$");
-}
-
 static void start(void) {
   struct winio_opts io;
   char text[200];
@@ -953,7 +940,7 @@ static void start(void) {
   }
   s3dsim_reset(&sim, S3D_RATE);
   ess3d_path(cmd->out[0] ? cmd->out : "ESS3D.TXT", rep_path, sizeof(rep_path));
-  tmp_name(rep_path, rep_tmp, sizeof(rep_tmp));
+  ess3d_tmp_name(rep_path, rep_tmp, sizeof(rep_tmp));
   rep = fopen(rep_tmp, "w");
   if (!rep) {
     sprintf(text, "Can't write %.100s.", rep_tmp);

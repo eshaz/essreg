@@ -3,7 +3,7 @@
  * against the effect of src/s3dsim.c, made after one card's measurement,
  * and checks that the report finds each part of it again: the boost's
  * shape and phase, its level in 0.75 dB steps, the imbalance of the
- * channels, the model's width made from mono, the registers that do
+ * channels, the monitor's width made from the mid, the registers that do
  * nothing with the limit off, where panned tones come out, and the limit:
  * the levels where it holds the boost and where it lets it rise, which
  * 54h, 56h and 5Ah set, and how fast it falls and rises, which 58h sets.
@@ -379,7 +379,7 @@ static void check_report_width(void) {
 
 static void test_quick_plan(void) {
   struct s3d_lim l;
-  int k, off, ess, model, limit, ratio, ratlim, band, bandlim, pan, panlim;
+  int k, off, ess, monitor, limit, ratio, ratlim, band, bandlim, pan, panlim;
   int step, steplim, line;
   double deg, lev;
 
@@ -390,7 +390,7 @@ static void test_quick_plan(void) {
 
   off = run_named("off");
   ess = run_named("ess");
-  model = run_named("model");
+  monitor = run_named("monitor");
   limit = run_named("limit");
   ratio = run_named("ratio");
   ratlim = run_named("ratio limit");
@@ -400,7 +400,7 @@ static void test_quick_plan(void) {
   panlim = run_named("pan limit");
   step = run_named("step");
   steplim = run_named("step limit");
-  CHECK(off == 0 && ess == 1 && model > 0 && limit > 0 && ratio > 0);
+  CHECK(off == 0 && ess == 1 && monitor > 0 && limit > 0 && ratio > 0);
   CHECK(ratlim > 0 && band > 0 && bandlim > 0 && pan > 0 && panlim > 0);
   CHECK(step > 0 && steplim > 0 && run_named("vec neg") > 0);
   CHECK(run_named("off again") == s3d_count(&meas) - 1);
@@ -424,11 +424,11 @@ static void test_quick_plan(void) {
   CHECK(fabs(val(ess, 1, 3) - 17.9) < 0.3);
   check_path(run_named("52=20"), 1, 0.15);
   check_path(run_named("52=00"), 1, 0.15);
-  // the model makes S from M and drops the input's S
-  check_path(model, 1, 0.3);
-  check_path(model, 2, 0.15);
-  CHECK(check_phase(model, 1, 1.0) == S3D_FREQS);
-  CHECK(val(model, 2, 3) > 13 && val(model, 1, 3) < -20);
+  // the monitor makes S from M and drops the input's S
+  check_path(monitor, 1, 0.3);
+  check_path(monitor, 2, 0.15);
+  CHECK(check_phase(monitor, 1, 1.0) == S3D_FREQS);
+  CHECK(val(monitor, 2, 3) > 13 && val(monitor, 1, 3) < -20);
   // 54h-5Ah do nothing with the limit off
   for (k = 0; k < 8; k++) {
     static const char *const names[8] = {"54=00", "54=FF", "56=00", "56=FF",
@@ -492,7 +492,7 @@ static void test_quick_plan(void) {
   CHECK(find_from(line, "  1  ess            0C 3F 8F 95 94 80     0  S>S   "
                         "+17.9  400, S>S phase") > 0);
   CHECK(!strstr(report[find_from(line, "  1  ess")], "M>S"));
-  CHECK(strstr(report[find_from(line, "  4  model")], "M>S appears"));
+  CHECK(strstr(report[find_from(line, "  4  monitor")], "M>S appears"));
   CHECK(strstr(report[find_from(line, " 24  off again")], "no change"));
   CHECK(find_line("ratio limit: from S/M -24 to +6 dB, S>S at 1 kHz changes "
                   "by -15.3 dB; it holds S out at +5.4 to +5.4 dB re M") > 0);
@@ -563,11 +563,11 @@ static void test_full_plan(void) {
   check_prop("52h: ", "the boost moves ", 0.74, 0.76);
   check_prop("52h: ", "it peaks at ", -31, -30);
   check_prop("limit off: ", "more than ", 0, 0.05);
-  check_prop("model: M>S", "M>S peaks at ", 13.6, 14.0);
-  check_prop("model: M>S", "Hz, ", 2.8, 3.2);
-  check_prop("model: M>S", "52h moves M>S ", 0.74, 0.76);
-  check_prop("model: 54h", "more than ", 0, 0.05);
-  check_prop("model and limit: ", "up to ", 5, 15);
+  check_prop("monitor: M>S", "M>S peaks at ", 13.6, 14.0);
+  check_prop("monitor: M>S", "Hz, ", 2.8, 3.2);
+  check_prop("monitor: M>S", "52h moves M>S ", 0.74, 0.76);
+  check_prop("monitor: 54h", "more than ", 0, 0.05);
+  check_prop("monitor and limit: ", "up to ", 5, 15);
   // the limit: 91.2, 0.00188, the higher of the two, +0.5 dB, the speeds
   // of s3dsim_speed, the detector's 420 Hz on the S and 460 Hz on the M,
   // the floor
@@ -1052,7 +1052,7 @@ static void test_chirp_plan(void) {
     CHECK(worst_deg[q] < 0.5);
   // the chirp runs in the summary, at a frequency of their own
   CHECK(find_line("  2  52=30          0C 30 8F 95 94 80     1  S>S") >= 0);
-  // the fits: ESS's boost, the lower level and the model's M>S each come
+  // the fits: ESS's boost, the lower level and the monitor's M>S each come
   // within 0.1 dB, and the boost as a band-pass finds the center of the
   // poles at 380 and 540 Hz, 453 Hz, and the lag of 4.2 us, as near as a
   // band-pass in s comes to the effect's digital one

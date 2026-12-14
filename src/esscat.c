@@ -141,15 +141,17 @@ int cat_adc_offset(u8 raw) {
   return 64 * (raw & 0x0F);
 }
 
-// the 3-D effect as one card measured it (docs/SPATIALIZER.md): the boost
-// at 52h 3Fh and its step, in hundredths of a dB; 54h's and 56h's
-// levels, the value over 91.2 times the M; the fall, 257.5 dB a second
-// over n + 1, in hundredths; and 5Ah's fixed level at 80h, in hundredths
-// of a dBFS
+// the 3-D effect as the cards measured it (docs/SPATIALIZER.md): the
+// boost at 52h 3Fh and its step, in hundredths of a dB, and 5Eh's full
+// value, 4 times 3Fh; 54h's and 56h's levels, the value over 91.2 times
+// the M; the fall over n + 1, in hundredths of a dB a second, a step of
+// 0.1875 dB every 16 periods of the effect's 22050 Hz clock; and 5Ah's
+// fixed level at 80h, in hundredths of a dBFS
 #define BOOST_TOP 1680
 #define BOOST_STEP 75
+#define GAIN_FULL 252
 #define LEVEL_TENTHS 912
-#define FALL_TOP 25750UL
+#define FALL_TOP 25840UL
 #define FIXED_80 -3630
 
 // 20 log10(num / den) in thousandths of a dB, without floating point
@@ -198,6 +200,11 @@ int cat_unit(const struct ess_field *f, u8 raw, char *buf, unsigned size) {
   switch (f->fmt) {
   case FMT_3D_BOOST:
     put_hundredths(tmp, BOOST_TOP - BOOST_STEP * (long)(cat_max(f) - v), 1, 0);
+    strcat(tmp, " dB");
+    break;
+  case FMT_3D_GAIN:
+    put_hundredths(
+        tmp, BOOST_TOP - (BOOST_STEP * (GAIN_FULL - (long)v) + 2) / 4, 1, 0);
     strcat(tmp, " dB");
     break;
   case FMT_3D_LEVEL:
@@ -354,11 +361,20 @@ int cat_parse(const struct ess_field *f, const char *text, u8 *value) {
   return 0;
 }
 
+// keys that fields had before, which old profiles still use
+static const struct {
+  const char *key;
+  int f;
+} old_keys[] = {{"fx.3d.mono", F_3D_MONITOR}};
+
 int cat_find_key(const char *key) {
   int i;
   for (i = 0; i < F_COUNT; i++)
     if (strcmp(ess_fields[i].key, key) == 0)
       return i;
+  for (i = 0; i < (int)(sizeof(old_keys) / sizeof(old_keys[0])); i++)
+    if (strcmp(old_keys[i].key, key) == 0)
+      return old_keys[i].f;
   return -1;
 }
 

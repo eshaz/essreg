@@ -180,16 +180,19 @@ static void test_units(void) {
               {"fx.3d.reg54", 0x0F, "M -15.7 dB"},
               {"fx.3d.reg54", 0x01, "M -39.2 dB"},
               {"fx.3d.reg54", 0x00, "none"},
-              {"fx.3d.speed.fall", 0x94, "51.5 dB/s"},
-              {"fx.3d.speed.fall", 0x00, "257.5 dB/s"},
-              {"fx.3d.speed.fall", 0x0F, "16.1 dB/s"},
-              {"fx.3d.speed.rise", 0x94, "5.15 dB/s"},
-              {"fx.3d.speed.rise", 0x04, "51.5 dB/s"},
+              {"fx.3d.speed.fall", 0x94, "51.7 dB/s"},
+              {"fx.3d.speed.fall", 0x00, "258.4 dB/s"},
+              {"fx.3d.speed.fall", 0x0F, "16.2 dB/s"},
+              {"fx.3d.speed.rise", 0x94, "5.17 dB/s"},
+              {"fx.3d.speed.rise", 0x04, "51.7 dB/s"},
               {"fx.3d.speed.rise", 0xFF, "1.01 dB/s"},
               {"fx.3d.reg5a", 0x80, "-36.3 dBFS"},
               {"fx.3d.reg5a", 0x40, "-42.3 dBFS"},
               {"fx.3d.reg5a", 0xFF, "-30.3 dBFS"},
-              {"fx.3d.reg5a", 0x00, "none"}};
+              {"fx.3d.reg5a", 0x00, "none"},
+              {"fx.3d.gain", 0xFC, "+16.8 dB"},
+              {"fx.3d.gain", 0xB3, "+3.1 dB"},
+              {"fx.3d.gain", 0x00, "-30.5 dB"}};
   char buf[32];
   unsigned i;
 
@@ -204,7 +207,7 @@ static void test_units(void) {
   cat_format(field("fx.3d.reg54"), 0x8F, buf, sizeof(buf));
   CHECK(strcmp(buf, "M +3.9 dB (8Fh)") == 0);
   cat_format(field("fx.3d.speed.rise"), 0x94, buf, sizeof(buf));
-  CHECK(strcmp(buf, "5.15 dB/s (9)") == 0);
+  CHECK(strcmp(buf, "5.17 dB/s (9)") == 0);
   // a field without units
   CHECK(!cat_unit(field("fx.3d.enable"), 0x08, buf, sizeof(buf)) && !buf[0]);
 }
@@ -272,6 +275,9 @@ static void test_essio(void) {
 
   // read-modify-write keeps the other bits
   simhw.mixer[0x7D] = 0x09;
+  // an old profile's key finds the field's new one
+  CHECK_EQ(cat_find_key("fx.3d.mono"), F_3D_MONITOR);
+  CHECK_EQ(cat_find_key("fx.3d.monitor"), F_3D_MONITOR);
   CHECK_EQ(ess_field_write(cat_find_key("fx.monoout.source"), 2, 0), 0);
   CHECK_EQ(simhw.mixer[0x7D], 0x0D);
 

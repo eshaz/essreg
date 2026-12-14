@@ -346,11 +346,11 @@ DS p.62.
 * **2 3-D released from reset** (`fx.3d.run`, bit, caution, driver sets it).
   Active-low reset of the 3-D effect: 1 = release from reset, 0 = reset (DS
   p.62).
-* **1 3-D mono mode** (`fx.3d.mono`, bit, caution, profile, driver sets it).
-  Reserved in the data sheet (write 0); NetBSD calls it MONO. Measured: the
-  effect makes its S from the mono sum through the boost's band-pass, 3 dB
-  lower, and drops the program's own S, a stereo effect made from mono (DS
-  p.62, docs/SPATIALIZER.md).
+* **1 3-D effect monitor** (`fx.3d.monitor`, bit, caution, profile, driver
+  sets it). Reserved in the data sheet (write 0); NetBSD calls it MONO.
+  Measured: the effect monitor. The band-pass takes the M and the program's
+  own S drops 20 to 28 dB, so the S out is the effect's output alone, to
+  listen to while setting the effect up (DS p.62, docs/SPATIALIZER.md).
 * **0 3-D limit** (`fx.3d.limit`, bit, caution, profile, driver sets it).
   Reserved in the data sheet (write 0); ESS's drivers set it from their 3D
   Limit setting, 0 by default. Measured: a limit on the width that holds the
@@ -400,11 +400,12 @@ Not in the data sheet.
 * **7:4 3-D limit rise speed** (`fx.3d.speed.rise`, level, caution, profile,
   driver sets it). Undocumented, h; ESS's drivers and Linux write 9.
   Measured with the limit on: the boost rises h + 1 times slower than it
-  falls, 5.15 dB a second at 94h (docs/SPATIALIZER.md).
+  falls, 5.17 dB a second at 94h (docs/SPATIALIZER.md).
 * **3:0 3-D limit fall speed** (`fx.3d.speed.fall`, level, caution, profile,
   driver sets it). Undocumented, n; ESS's drivers and Linux write 4.
-  Measured with the limit on: the boost falls at 257.5 / (n + 1) dB a
-  second, 51.5 at 4, while the S out is over the levels
+  Measured with the limit on: the boost falls at 258.4 / (n + 1) dB a
+  second, 51.7 at 4, a step of 0.1875 dB every 16 (n + 1) periods of the
+  effect's 22.05 kHz clock, while the S out is over the levels
   (docs/SPATIALIZER.md).
 
 ### 5Ah 3-D limit offset (undocumented)
@@ -416,6 +417,18 @@ Not in the data sheet.
   with the limit on: a level added to those of 54h and 56h, in proportion to
   the value, -36.3 dBFS at 80h and none at 00h, so quiet sound keeps its
   width. Nothing with the limit off (docs/SPATIALIZER.md).
+
+### 5Eh 3-D live gain (undocumented)
+
+Not in the data sheet.
+
+> 5Eh reads the effect's gain as it is now; also at 5Fh, DEh and DFh
+
+* **7:0 3-D live gain** (`fx.3d.gain`, level, read-only). Undocumented and
+  read-only. Measured: the effect's gain as it is now, a counter of 0.1875
+  dB steps whose full value is 4 times 52h, which a change of 52h moves to
+  at 258 dB a second; the limit holds it lower, and a reset or the effect
+  off puts it to 0 (docs/SPATIALIZER.md).
 
 ### 60h Left master volume and mute
 

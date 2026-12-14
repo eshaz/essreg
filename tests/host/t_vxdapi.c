@@ -30,6 +30,8 @@
 
 static struct {
   int present, ext, opl3;
+  u16 stream_n;
+  u8 stream_pace;
   u8 adi[ADI_COPY_SIZE];
   u16 calls[64];
   int ncalls;
@@ -126,6 +128,15 @@ int vxd_raw_call(void *entry, vxd_regs *r) {
       if (fake.ext < 3)
         return 1; // an older extension: past the end of group 4
       r->eax = (r->eax & 0xFFFF0000UL) | (u16)fake.opl3;
+      return 0;
+    case 0x0410: // 1.32: BX samples of the output, 4 bytes each
+      if (fake.ext < 4)
+        return 1;
+      fake.stream_n = (u16)r->ebx;
+      fake.stream_pace = (u8)r->eax;
+      memset(buf, 0x44, 4 * fake.stream_n);
+      r->eax = (r->eax & 0xFFFF0000UL) | fake.stream_n;
+      r->edx = (r->edx & 0xFFFF0000UL) | 3;
       return 0;
     }
     return 0;
@@ -316,6 +327,33 @@ static void test_midi(void) {
   CHECK_EQ(d, 0x5555);
 }
 
+static void test_stream(void) {
+  static u8 buf[4 * VXD_STREAM_MAX + 4];
+  unsigned late = 99;
+
+  // 1.32: a burst of the output, paced or not
+  fake_reset(4);
+  CHECK_EQ(vxd_open(), 0);
+  memset(buf, 0, sizeof(buf));
+  CHECK_EQ(vxd_ext_stream(buf, 128, 1, &late), 0);
+  CHECK_EQ(fake.stream_n, 128);
+  CHECK_EQ(fake.stream_pace, 1);
+  CHECK_EQ(late, 3);
+  CHECK_EQ(buf[4 * 128 - 1], 0x44);
+  CHECK_EQ(buf[4 * 128], 0);
+  CHECK_EQ(vxd_ext_stream(buf, VXD_STREAM_MAX, 0, 0), 0);
+  CHECK_EQ(fake.stream_pace, 0);
+  // out of range: refused before any call
+  fake.stream_n = 0;
+  CHECK_EQ(vxd_ext_stream(buf, 0, 1, &late), ESSHW_EPARAM);
+  CHECK_EQ(vxd_ext_stream(buf, VXD_STREAM_MAX + 1, 1, &late), ESSHW_EPARAM);
+  CHECK_EQ(fake.stream_n, 0);
+  // an older extension answers with CF set
+  fake_reset(3);
+  CHECK_EQ(vxd_open(), 0);
+  CHECK(vxd_ext_stream(buf, 16, 0, &late) != 0);
+}
+
 static void test_dsp_bracket(void) {
   // free DSP: acquire, then release afterwards
   fake_reset(0);
@@ -384,6 +422,7 @@ int main(void) {
   test_open_ext();
   test_open_settings();
   test_midi();
+  test_stream();
   test_dsp_bracket();
   test_never_called();
   return CHECK_DONE("t_vxdapi");

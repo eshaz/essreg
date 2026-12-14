@@ -265,10 +265,10 @@ static int add_ends(struct s3d_meas *m, const char *prefix, const u8 *from,
 
 // every property of the effect that the measurement can find, in one
 // plan: glides for the path, the boost, 52h, 50h's bits, 54h-5Ah with the
-// limit off and the model; tones for the model with the limit, the S out
+// limit off and the monitor; tones for the monitor with the limit, the S out
 // that the limit holds against S/M and at each frequency; and step runs
 // for its levels, its rise level, 58h's speeds, its detector and its floor
-static void plan_all(struct s3d_meas *m, const u8 *off, const u8 *model,
+static void plan_all(struct s3d_meas *m, const u8 *off, const u8 *monitor,
                      const u8 *lim) {
   static const u8 speed[10] = {0x00, 0x90, 0x95, 0x96, 0x9C,
                                0x84, 0xB4, 0xD4, 0x14, 0xFF};
@@ -287,15 +287,15 @@ static void plan_all(struct s3d_meas *m, const u8 *off, const u8 *model,
   add_reg(m, "", off, S3D_R50, 0x08, "", S3D_CHIRP, ref);
   add_ends(m, "", ess_set, 0x00, ess);
   add_ends(m, "", ess_set, 0xFF, ess);
-  // the model, with 52h lower and 54h-5Ah at FFh, and with the limit in
+  // the monitor, with 52h lower and 54h-5Ah at FFh, and with the limit in
   // tones, as the earlier plans have it
-  mod = add(m, "model", model, S3D_CHIRP, ess);
-  add_reg(m, "M ", model, S3D_R52, 0x20, "", S3D_CHIRP, mod);
-  add_ends(m, "M ", model, 0xFF, mod);
-  i = add(m, "model tones", model, S3D_SWEEP, 0);
-  memcpy(reg, model, S3D_REGS);
+  mod = add(m, "monitor", monitor, S3D_CHIRP, ess);
+  add_reg(m, "M ", monitor, S3D_R52, 0x20, "", S3D_CHIRP, mod);
+  add_ends(m, "M ", monitor, 0xFF, mod);
+  i = add(m, "monitor tones", monitor, S3D_SWEEP, 0);
+  memcpy(reg, monitor, S3D_REGS);
   reg[S3D_R50] = 0x0F;
-  add(m, "model+limit", reg, S3D_SWEEP, i);
+  add(m, "monitor+limit", reg, S3D_SWEEP, i);
   // the limit: the S out it holds against S/M, and at each frequency
   // where it gets there fast
   add(m, "ratio limit", lim, S3D_RATIO, 0);
@@ -322,7 +322,7 @@ static void plan_all(struct s3d_meas *m, const u8 *off, const u8 *model,
 }
 
 void s3d_init(struct s3d_meas *m, int plan, u8 reg, s3d_out_fn out, void *ctx) {
-  u8 r[S3D_REGS], model[S3D_REGS], lim[S3D_REGS];
+  u8 r[S3D_REGS], monitor[S3D_REGS], lim[S3D_REGS];
   int i, ess, mod, band, step, slim, pan, ri = -1;
 
   memset(m, 0, sizeof(*m));
@@ -335,19 +335,19 @@ void s3d_init(struct s3d_meas *m, int plan, u8 reg, s3d_out_fn out, void *ctx) {
       ri = i;
   if (plan == S3D_PLAN_REG && ri < 0)
     m->plan = plan = S3D_PLAN_QUICK;
-  memcpy(model, ess_set, S3D_REGS);
-  model[S3D_R50] = 0x0E;
+  memcpy(monitor, ess_set, S3D_REGS);
+  monitor[S3D_R50] = 0x0E;
   memcpy(r, ess_set, S3D_REGS);
   r[S3D_R50] = 0x04;
 
   if (plan == S3D_PLAN_CHIRP) {
     // the glide with the effect off as the reference, then ESS's setting,
-    // a lower level and the model, whose responses the summary fits with
+    // a lower level and the monitor, whose responses the summary fits with
     // poles and zeros, and the effect off again
     add(m, "off", r, S3D_CHIRP, 0);
     ess = add(m, "ess", ess_set, S3D_CHIRP, 0);
     add_reg(m, "", ess_set, S3D_R52, 0x30, "", S3D_CHIRP, ess);
-    add(m, "model", model, S3D_CHIRP, ess);
+    add(m, "monitor", monitor, S3D_CHIRP, ess);
     add(m, "off again", r, S3D_CHIRP, 0);
     return;
   }
@@ -356,7 +356,7 @@ void s3d_init(struct s3d_meas *m, int plan, u8 reg, s3d_out_fn out, void *ctx) {
   memcpy(lim, ess_set, S3D_REGS);
   lim[S3D_R50] = 0x0D;
   if (plan == S3D_PLAN_FULL) {
-    plan_all(m, r, model, lim);
+    plan_all(m, r, monitor, lim);
     return;
   }
 
@@ -388,13 +388,13 @@ void s3d_init(struct s3d_meas *m, int plan, u8 reg, s3d_out_fn out, void *ctx) {
     slim = add(m, "step limit", lim, S3D_STEP, step);
     add_window(m, lim, slim);
   } else if (plan == S3D_PLAN_REG) {
-    // one register: its ends with the limit off and with the model, then
+    // one register: its ends with the limit off and with the monitor, then
     // every 10h with the limit on
     add_reg(m, "", ess_set, ri, 0x00, "", S3D_SWEEP, ess);
     add_reg(m, "", ess_set, ri, 0xFF, "", S3D_SWEEP, ess);
-    mod = add(m, "model", model, S3D_SWEEP, ess);
-    add_reg(m, "M ", model, ri, 0x00, "", S3D_SWEEP, mod);
-    add_reg(m, "M ", model, ri, 0xFF, "", S3D_SWEEP, mod);
+    mod = add(m, "monitor", monitor, S3D_SWEEP, ess);
+    add_reg(m, "M ", monitor, ri, 0x00, "", S3D_SWEEP, mod);
+    add_reg(m, "M ", monitor, ri, 0xFF, "", S3D_SWEEP, mod);
     add(m, "ratio limit", lim, S3D_RATIO, ess);
     slim = add(m, "step limit", lim, S3D_STEP, ess);
     for (i = 0; i <= 0x100; i += 0x10)
@@ -403,11 +403,11 @@ void s3d_init(struct s3d_meas *m, int plan, u8 reg, s3d_out_fn out, void *ctx) {
     // the quick plan: each kind once or twice
     add_reg(m, "", ess_set, S3D_R52, 0x00, "", S3D_SWEEP, ess);
     add_reg(m, "", ess_set, S3D_R52, 0x20, "", S3D_SWEEP, ess);
-    mod = add(m, "model", model, S3D_SWEEP, ess);
+    mod = add(m, "monitor", monitor, S3D_SWEEP, ess);
     add(m, "limit", lim, S3D_SWEEP, ess);
     r[S3D_R50] = 0x0F;
-    add(m, "model+limit", r, S3D_SWEEP, ess);
-    // 54h-5Ah at their ends, with the limit off and with the model
+    add(m, "monitor+limit", r, S3D_SWEEP, ess);
+    // 54h-5Ah at their ends, with the limit off and with the monitor
     for (i = S3D_R54; i <= S3D_R5A; i++) {
       add_reg(m, "", ess_set, i, 0x00, "", S3D_SWEEP, ess);
       add_reg(m, "", ess_set, i, 0xFF, "", S3D_SWEEP, ess);
@@ -1016,7 +1016,7 @@ static void unimage(double *v, double c2, double s2, double n) {
 // little from one twelfth of an octave to the next: a window that turns
 // 0.25 more than the window before it explains, or whose halves differ by
 // 10 percent, counts as disturbed. The M glide's M out, which the effect
-// leaves as it is without the model, times the glide.
+// leaves as it is without the monitor, times the glide.
 static void chirp_turn(struct s3d_meas *m, const double *x, const double *y) {
   struct s3d_win *w = &m->win[m->wcur];
   double n = w->rlen, nh = w->rlen / 2, sg = m->wcur < S3D_BINS ? 1 : -1;
@@ -1039,7 +1039,7 @@ static void chirp_turn(struct s3d_meas *m, const double *x, const double *y) {
     m->late -= m->dly;
   want = -w->glide * m->late * n / 2;
   noise = 2 * m->sigma / sqrt(nh);
-  // a main path 14 dB under the reference's, as the S of the model, has
+  // a main path 14 dB under the reference's, as the S of the monitor, has
   // too much of a phase of its own: the window turns as the timing says
   ref = AMP * (m->wcur < S3D_BINS ? m->cref_mm[bin] : m->cref_ss[bin]);
   if (m->run[m->cur].slot && a1 + a2 < 0.2 * ref)
@@ -2193,8 +2193,8 @@ static void summary_runs(struct s3d_meas *m) {
   }
 }
 
-// with the model on, how much the registers change the width it makes
-static void summary_model(struct s3d_meas *m) {
+// with the monitor on, how much the registers change the width it makes
+static void summary_monitor(struct s3d_meas *m) {
   char line[256];
   double change, turn, most = 0, most_turn = 0;
   int i, p, k, first = -1, last = -1;
@@ -2219,8 +2219,8 @@ static void summary_model(struct s3d_meas *m) {
   if (first < 0)
     return;
   sprintf(line,
-          "model: with 50h bit 1 set, the registers change M>S, the width "
-          "made from mono, by %.1f dB and %.0f degrees at most (runs %d to "
+          "monitor: with 50h bit 1 set, the registers change M>S, the width "
+          "made from the mid, by %.1f dB and %.0f degrees at most (runs %d to "
           "%d)",
           most, most_turn, first, last);
   say(m, line);
@@ -2750,7 +2750,7 @@ static void summary_fit(struct s3d_meas *m) {
 // Sanathanan and Koerner: each is a least-squares fit of N(s) - B D(s)
 // divided by the last iteration's D(s), which Givens rotations solve one
 // row at a time. The error counts in the dB and degrees of the path the
-// boost is part of: S>S = 1 + B, or M>S = B with the model on.
+// boost is part of: S>S = 1 + B, or M>S = B with the monitor on.
 
 #define FIT_MAX 4    // the most zeros or poles of a fit
 #define FIT_ITER 12  // its iterations
@@ -3056,27 +3056,28 @@ static void fit_roots(struct s3d_meas *m, const struct fit *f) {
   say(m, line);
 }
 
-// the boost of chirp run i to fit: S>S - 1, or M>S with the model on, each
+// the boost of chirp run i to fit: S>S - 1, or M>S with the monitor on, each
 // against the run's own M>M; 0 if it has too little
 static int fit_data(const struct s3d_meas *m, int i) {
   const struct s3d_run *r = &m->run[i];
   const struct s3d_chirp *c;
   double g, a;
-  int k, model = r->reg[S3D_R50] & 2, p = model ? 2 : 1, q = model ? 1 : 0;
+  int k, monitor = r->reg[S3D_R50] & 2, p = monitor ? 2 : 1,
+         q = monitor ? 1 : 0;
 
   fd.n = 0;
-  fd.plus = !model;
+  fd.plus = !monitor;
   c = chirp_of(m, r);
   if (!c || !ok(r) || (r->reg[S3D_R50] & 0x0C) != 0x0C)
     return 0;
   for (k = 0; k < S3D_BINS; k++) {
     if (!has(c->db[p][k]) || !has(c->ph[q][k]) ||
-        (model && c->db[p][k] < CROSS_MIN))
+        (monitor && c->db[p][k] < CROSS_MIN))
       continue;
     g = pow(10.0, (c->db[p][k] - (has(c->db[0][k]) ? c->db[0][k] : 0)) / 20);
     a = c->ph[q][k] * PI / 180;
     fd.w[fd.n] = (float)(s3d_bin_hz(k) / 1000);
-    fd.br[fd.n] = (float)(g * cos(a) - (model ? 0 : 1));
+    fd.br[fd.n] = (float)(g * cos(a) - (monitor ? 0 : 1));
     fd.bi[fd.n] = (float)(g * sin(a));
     fd.n++;
   }
@@ -3288,7 +3289,7 @@ static void summary_filters(struct s3d_meas *m) {
     if (!any++) {
       say(m, "");
       say(m, "filters: each chirp run's boost fitted with poles and zeros in "
-             "s = j f: B = S>S - 1, or M>S with the model on, with the error "
+             "s = j f: B = S>S - 1, or M>S with the monitor on, with the error "
              "in dB and degrees of S>S or M>S, 1 radian counted as 8.69 dB");
     }
     run_head(m, i, line);
@@ -3582,13 +3583,13 @@ static void prop_off_regs(struct s3d_meas *m, const u8 *base, const char *what,
   prop(m, line);
 }
 
-// the model: its M>S against the boost, M>M and S>S, and 52h
-static void prop_model(struct s3d_meas *m, const u8 *model) {
+// the monitor: its M>S against the boost, M>M and S>S, and 52h
+static void prop_monitor(struct s3d_meas *m, const u8 *monitor) {
   const struct s3d_chirp *c;
   char line[256];
   double peak = -999, at = 0, bpeak, bhz, mlo = 999, mhi = -999, slo = 999;
   double shi = -999, p2, v;
-  int r = find_run(m, S3D_CHIRP, model), i, k;
+  int r = find_run(m, S3D_CHIRP, monitor), i, k;
   u8 reg[S3D_REGS];
 
   c = r >= 0 ? chirp_of(m, &m->run[r]) : 0;
@@ -3614,7 +3615,7 @@ static void prop_model(struct s3d_meas *m, const u8 *model) {
   }
   if (peak < -900)
     return;
-  sprintf(line, "model: M>S peaks at %+.1f dB at %.0f Hz", tidy(peak), at);
+  sprintf(line, "monitor: M>S peaks at %+.1f dB at %.0f Hz", tidy(peak), at);
   i = find_run(m, S3D_CHIRP, ess_set);
   if (i >= 0 && boost_peak(m, &m->run[i], &bpeak, &bhz))
     sprintf(line + strlen(line), ", %.1f dB under the boost's peak",
@@ -3628,39 +3629,39 @@ static void prop_model(struct s3d_meas *m, const u8 *model) {
   // 52h: the peak of M>S at a lower 52h
   for (i = 0; i < m->nruns; i++) {
     memcpy(reg, m->run[i].reg, S3D_REGS);
-    reg[S3D_R52] = model[S3D_R52];
+    reg[S3D_R52] = monitor[S3D_R52];
     c = chirp_of(m, &m->run[i]);
-    if (i == r || !c || !ok(&m->run[i]) || memcmp(reg, model, S3D_REGS))
+    if (i == r || !c || !ok(&m->run[i]) || memcmp(reg, monitor, S3D_REGS))
       continue;
     for (k = 0, p2 = -999; k < S3D_BINS; k++)
       if (has(c->db[2][k]) && c->db[2][k] > p2)
         p2 = c->db[2][k];
-    v = (model[S3D_R52] & 0x3F) - (m->run[i].reg[S3D_R52] & 0x3F);
+    v = (monitor[S3D_R52] & 0x3F) - (m->run[i].reg[S3D_R52] & 0x3F);
     if (p2 > -900 && v > 0)
       sprintf(line + strlen(line), "; 52h moves M>S %.2f dB a step",
               (peak - p2) / v);
     break;
   }
   prop(m, line);
-  // S>S is only a residual with the model on
-  prop_off_regs(m, model, "model", 5);
+  // S>S is only a residual with the monitor on
+  prop_off_regs(m, monitor, "monitor", 5);
 }
 
-// the model with the limit, in tones: how far the limit holds M>S and M>M
-static void prop_model_limit(struct s3d_meas *m, const u8 *model) {
+// the monitor with the limit, in tones: how far the limit holds M>S and M>M
+static void prop_monitor_limit(struct s3d_meas *m, const u8 *monitor) {
   char line[256];
   double ms, mm, turn;
   u8 reg[S3D_REGS];
   int a, b;
 
-  memcpy(reg, model, S3D_REGS);
+  memcpy(reg, monitor, S3D_REGS);
   reg[S3D_R50] |= 1;
   a = find_run(m, S3D_SWEEP, reg);
-  b = find_run(m, S3D_SWEEP, model);
+  b = find_run(m, S3D_SWEEP, monitor);
   if (!change_of(m, a, b, 4, &ms, &turn) || !change_of(m, a, b, 1, &mm, &turn))
     return;
   sprintf(line,
-          "model and limit: the limit holds M>S down by up to %.1f dB and "
+          "monitor and limit: the limit holds M>S down by up to %.1f dB and "
           "M>M by up to %.1f dB (run %d)",
           ms < 0 ? -ms : 0.0, mm < 0 ? -mm : 0.0, a);
   prop(m, line);
@@ -4040,12 +4041,12 @@ static void prop_ratio(struct s3d_meas *m) {
 
 static void summary_props(struct s3d_meas *m) {
   struct bp f;
-  u8 off[S3D_REGS], model[S3D_REGS];
+  u8 off[S3D_REGS], monitor[S3D_REGS];
 
   memcpy(off, ess_set, S3D_REGS);
   off[S3D_R50] = 0x04;
-  memcpy(model, ess_set, S3D_REGS);
-  model[S3D_R50] = 0x0E;
+  memcpy(monitor, ess_set, S3D_REGS);
+  monitor[S3D_R50] = 0x0E;
   say(m, "");
   say(m, "properties: what this measurement gives of each part of the 3-D "
          "effect (docs/SPATIALIZER.md)");
@@ -4054,8 +4055,8 @@ static void summary_props(struct s3d_meas *m) {
   prop_boost(m, &f);
   prop_level(m, &f);
   prop_off_regs(m, ess_set, "limit off", 3);
-  prop_model(m, model);
-  prop_model_limit(m, model);
+  prop_monitor(m, monitor);
+  prop_monitor_limit(m, monitor);
   prop_levels(m);
   prop_speed(m);
   prop_detector(m);
@@ -4066,7 +4067,7 @@ static void summary_props(struct s3d_meas *m) {
 void s3d_summary(struct s3d_meas *m) {
   summary_runs(m);
   say(m, "");
-  summary_model(m);
+  summary_monitor(m);
   summary_ratio_pan(m);
   summary_steps(m);
   summary_levels(m);

@@ -96,6 +96,7 @@ static int text_is(const struct ess3d_state *s, const char *want) {
 
 static void test_parse(void) {
   struct ess3d_cmd c;
+  char name[32];
 
   CHECK_EQ(ess3d_parse("on", &c), 0);
   CHECK_EQ(c.nact, 1);
@@ -167,6 +168,13 @@ static void test_parse(void) {
   CHECK_EQ(c.act[0].arg, -4);
   CHECK_EQ(ess3d_parse("/log=\"C:\\My Logs\\3d.log\" on", &c), 0);
   CHECK(!strcmp(c.log, "C:\\My Logs\\3d.log"));
+  // a shot alone is a command, and goes after the others
+  CHECK_EQ(ess3d_parse("/q /log=C:\\L.TXT /shot=C:\\ESS3DT\\SHOT1.BMP", &c), 0);
+  CHECK(!strcmp(c.shot, "C:\\ESS3DT\\SHOT1.BMP"));
+  CHECK_EQ(c.nact, 0);
+  CHECK_EQ(ess3d_parse("/sim /shot=S.BMP", &c), 0);
+  CHECK_EQ(ess3d_parse("on level 40 /shot=S.BMP", &c), 0);
+  CHECK_EQ(c.nact, 2);
 
   // bad input
   CHECK_EQ(ess3d_parse("", &c), -1);
@@ -184,6 +192,21 @@ static void test_parse(void) {
   CHECK_EQ(ess3d_parse("level 4294967336", &c), -1); // 2^32 + 40
   CHECK_EQ(ess3d_parse("up 64", &c), -1);
   CHECK(!strcmp(c.err, "up 64: the level is 0 to 63, or 0% to 100%"));
+  CHECK_EQ(ess3d_parse("/shot=", &c), -1);
+  CHECK_EQ(ess3d_parse("tray /shot=S.BMP", &c), -1);
+  CHECK(strstr(c.err, "/shot= goes without") != 0);
+  CHECK_EQ(ess3d_parse("exit /shot=S.BMP", &c), -1);
+  CHECK_EQ(ess3d_parse("measure /shot=S.BMP", &c), -1);
+
+  // a file is written first under its 8.3 name with .$$$
+  ess3d_tmp_name("C:\\ESS3DT\\SHOT1.BMP", name, sizeof(name));
+  CHECK(!strcmp(name, "C:\\ESS3DT\\SHOT1.$$$"));
+  ess3d_tmp_name("SHOT", name, sizeof(name));
+  CHECK(!strcmp(name, "SHOT.$$$"));
+  ess3d_tmp_name("C:\\MY.DIR\\SHOT", name, sizeof(name));
+  CHECK(!strcmp(name, "C:\\MY.DIR\\SHOT.$$$"));
+  ess3d_tmp_name("A:X.Y", name, sizeof(name));
+  CHECK(!strcmp(name, "A:X.$$$"));
   CHECK_EQ(ess3d_parse("up -3", &c), -1);
   CHECK(!strcmp(c.err, "unknown command: -3"));
   CHECK_EQ(ess3d_parse("/x on", &c), -1);
@@ -436,14 +459,15 @@ static void test_limit_and_regs(void) {
   CHECK_EQ(run("toggle", &s), 0);
   CHECK_EQ(simhw.mixer[0x50], 0x0D);
 
-  // model: bit 1 of 50h, the other bits kept; mono is its old name
-  CHECK_EQ(run("model on", &s), 0);
+  // the monitor: bit 1 of 50h, the other bits kept; mono and model are
+  // its old names
+  CHECK_EQ(run("monitor on", &s), 0);
   CHECK_EQ(simhw.mixer[0x50], 0x0F);
-  CHECK(text_is(&s, "3-D on, level 40 of 63, limit on, mono on"));
-  CHECK_EQ(run("MONO toggle limit off", &s), 0);
+  CHECK(text_is(&s, "3-D on, level 40 of 63, limit on, monitor on"));
+  CHECK_EQ(run("MONITOR toggle limit off", &s), 0);
   CHECK_EQ(simhw.mixer[0x50], 0x0C);
-  CHECK(!s.mono && !s.limit);
-  CHECK_EQ(run("Model toggle", &s), 0);
+  CHECK(!s.monitor && !s.limit);
+  CHECK_EQ(run("Mono toggle", &s), 0);
   CHECK_EQ(simhw.mixer[0x50], 0x0E);
   CHECK_EQ(run("model off", &s), 0);
   CHECK_EQ(simhw.mixer[0x50], 0x0C);
@@ -513,6 +537,8 @@ static void test_limit_and_regs(void) {
   CHECK_EQ(ess3d_parse("limit", &c), -1);
   CHECK(!strcmp(c.err, "limit needs on, off or toggle"));
   CHECK_EQ(ess3d_parse("limit maybe", &c), -1);
+  CHECK_EQ(ess3d_parse("monitor", &c), -1);
+  CHECK(!strcmp(c.err, "monitor needs on, off or toggle"));
   CHECK_EQ(ess3d_parse("mono", &c), -1);
   CHECK(!strcmp(c.err, "mono needs on, off or toggle"));
   CHECK_EQ(ess3d_parse("model", &c), -1);
@@ -527,6 +553,73 @@ static void test_limit_and_regs(void) {
   CHECK(strstr(c.err, "zz") != 0);
 }
 
+// the mixer accesses of the port log: index writes, data reads and writes
+static int accesses(char dir, u16 port) {
+  int i, n = 0;
+
+  for (i = 0; i < simhw.nlog; i++)
+    if (simhw.log[i].dir == dir && simhw.log[i].port == port)
+      n++;
+  return n;
+}
+
+// the panel's quick writes: one register or the level, alone, read back
+// once, the other bits of 52h kept, and a whole register written blind
+static void test_quick(void) {
+  struct ess3d_state s;
+  u8 out[8];
+  int i, r54 = -1, rise = -1, fall = -1;
+
+  chip(0x0C, 0xC0 | 20);
+  CHECK_EQ(ess3d_read(&s), 0);
+  simhw.nlog = 0;
+  CHECK_EQ(ess3d_set_level(&s, 40), 0);
+  CHECK_EQ(s.level, 40);
+  CHECK_EQ(simhw.mixer[0x52], 0xC0 | 40);
+  CHECK_EQ(writes(0x52, out, 8), 1);
+  // the read to keep the other bits, the write, and the read back
+  CHECK_EQ(accesses('i', 0x225), 2);
+  CHECK_EQ(writes(0x50, out, 8), 0);
+  for (i = 0; i < ess3d_regs(); i++) {
+    if (ess3d_reg_addr(i) == 0x54)
+      r54 = i;
+    if (ess3d_reg_field(i) == F_3D_RISE)
+      rise = i;
+    if (ess3d_reg_field(i) == F_3D_FALL)
+      fall = i;
+  }
+  CHECK(r54 >= 0 && rise >= 0 && fall >= 0);
+  simhw.nlog = 0;
+  CHECK_EQ(ess3d_set_byte(&s, 0x54, 0x77), 0);
+  CHECK_EQ(simhw.mixer[0x54], 0x77);
+  CHECK_EQ(s.reg[r54], 0x77);
+  CHECK_EQ(writes(0x54, out, 8), 1);
+  CHECK_EQ(out[0], 0x77);
+  // the whole register: no read before the write, one after
+  CHECK_EQ(accesses('i', 0x225), 1);
+  CHECK_EQ(writes(0x52, out, 8), 0);
+  // 58h's fall and rise each keep their own value, whichever moves: the
+  // rise once took the fall's value from a byte given as a field's
+  simhw.nlog = 0;
+  CHECK_EQ(ess3d_set_byte(&s, 0x58, 0xA4), 0);
+  CHECK_EQ(simhw.mixer[0x58], 0xA4);
+  CHECK_EQ(s.reg[rise], 0x0A);
+  CHECK_EQ(s.reg[fall], 0x04);
+  CHECK_EQ(writes(0x58, out, 8), 1);
+  CHECK_EQ(out[0], 0xA4);
+  CHECK_EQ(accesses('i', 0x225), 1);
+  CHECK_EQ(ess3d_set_byte(&s, 0x58, 0xA6), 0);
+  CHECK_EQ(simhw.mixer[0x58], 0xA6);
+  CHECK_EQ(s.reg[rise], 0x0A);
+  CHECK_EQ(s.reg[fall], 0x06);
+  CHECK_EQ(ess3d_set_byte(&s, 0x58, 0x16), 0);
+  CHECK_EQ(s.reg[rise], 0x01);
+  CHECK_EQ(s.reg[fall], 0x06);
+  // only the Spatializer's registers
+  CHECK(ess3d_set_byte(&s, 0x52, 1) < 0);
+  CHECK(ess3d_set_byte(&s, 0x60, 1) < 0);
+}
+
 int main(void) {
   test_parse();
   test_on_off();
@@ -536,5 +629,6 @@ int main(void) {
   test_sequence();
   test_errors();
   test_limit_and_regs();
+  test_quick();
   return CHECK_DONE("t_ess3d");
 }

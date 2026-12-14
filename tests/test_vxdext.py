@@ -90,13 +90,13 @@ class ExtensionTest(VxDBuilds, unittest.TestCase):
         m, _hw = self.emu()
         out, cf = self.api(m, 0x0400)
         self.assertFalse(cf)
-        self.assertEqual(out["EAX"] & 0xFFFF, 0x0131)
+        self.assertEqual(out["EAX"] & 0xFFFF, 0x0132)
         # DrqLatch and the DirectSound lock are off
         self.assertEqual(out["EBX"] & 0xFFFF, 0x9FFF)
-        self.assertEqual(out["EDX"] & 0xFFFF, 16)
+        self.assertEqual(out["EDX"] & 0xFFFF, 17)
         out, cf = self.api(m, 0x0000)            # stock functions still work
         self.assertEqual((cf, out["EAX"] & 0xFFFF), (False, 0x0404))
-        _out, cf = self.api(m, 0x0410)           # past the end of group 4
+        _out, cf = self.api(m, 0x0411)           # past the end of group 4
         self.assertTrue(cf)
         _out, cf = self.api(m, 0x0500)           # no group 5
         self.assertTrue(cf)
@@ -339,6 +339,81 @@ class ExtensionTest(VxDBuilds, unittest.TestCase):
         # V86 mode: 64K segments, DI up to FF80h
         self.assertEqual(block(0x1000, 0xFF80, 0x20000), (False, 0))
         self.assertEqual(block(0xFFFF, 0xFF81, 0x20000), (True, 3))
+
+    def stream(self, n, pace, running=True, es=0x1234, di=0x10):
+        """0410 on the port's model: (CF, AX, DX, the samples as (L, R)
+        words, the port's model)"""
+        import vxdemu
+        m, hw = self.emu()
+        hw.s3d = port = vxdemu.S3DPort(hw.clock)
+        port.running = running
+        hw.mixer[0x5C] = 0x45              # the hold set, bits 4:0 at 05h
+        hw.index = 0x36                    # someone else's selection
+        t0 = hw.clock.us
+        out, cf = self.api(m, 0x0410, EBX=n, EAX=pace, ES=es, EDI=di)
+        self.us = hw.clock.us - t0
+        if not cf:
+            self.assertEqual(hw.mixer[0x5C], 0x45)     # put back
+            self.assertEqual(hw.index, 0x36)
+        raw = bytes(m.emu.uc.mem_read(vxdemu.BUFFER + di, 4 * max(n, 0)))
+        words = [(raw[i] | raw[i + 1] << 8, raw[i + 2] | raw[i + 3] << 8)
+                 for i in range(0, len(raw), 4)]
+        return cf, out["EAX"] & 0xFFFF, out["EDX"] & 0xFFFF, words, port
+
+    def test_stream_paced(self):
+        """0410 with AL bit 0: one sample a rising edge of 5Ch bit 7, each
+        sample's four bytes from one conversion, the conversions one after
+        another, in the port's order (L low, L high, R low, R high)"""
+        import vxdemu
+        cf, ax, dx, words, port = self.stream(64, 1)
+        self.assertEqual((cf, ax, dx), (False, 64, 0))
+        convs = [k for k, _pos in port.reads]
+        self.assertEqual([pos for _k, pos in port.reads], [0, 1, 2, 3] * 64)
+        groups = [convs[i:i + 4] for i in range(0, len(convs), 4)]
+        self.assertTrue(all(len(set(g)) == 1 for g in groups))
+        firsts = [g[0] for g in groups]
+        self.assertEqual(firsts, list(range(firsts[0], firsts[0] + 64)))
+        self.assertEqual(words, [vxdemu.S3DPort.sample(k) for k in firsts])
+        # 64 periods of the clock, give or take one
+        self.assertAlmostEqual(self.us / vxdemu.S3DPort.PERIOD, 64, delta=1)
+
+    def test_stream_unpaced(self):
+        """without AL bit 0 the samples follow each other as quickly as the
+        port allows, several in a conversion"""
+        import vxdemu
+        cf, ax, dx, words, port = self.stream(64, 0)
+        self.assertEqual((cf, ax, dx), (False, 64, 0))
+        self.assertLess(self.us, 64 * 12)
+        self.assertEqual([pos for _k, pos in port.reads], [0, 1, 2, 3] * 64)
+        convs = {k for k, _pos in port.reads}
+        self.assertLess(len(convs), 20)
+        self.assertTrue(set(words) <= {vxdemu.S3DPort.sample(k)
+                                       for k in convs} | set(words))
+
+    def test_stream_without_the_clock(self):
+        """a wait that sees no edge gives up after ESSREG_STREAM_POLLS
+        reads of 5Ch and reads the rest without waiting: DX counts it"""
+        cf, ax, dx, words, port = self.stream(64, 1, running=False)
+        self.assertEqual((cf, ax, dx), (False, 64, 1))
+        self.assertLess(self.us, 200 * 2 + 64 * 12)
+        self.assertEqual(len(port.reads), 256)
+
+    def test_stream_checks(self):
+        """BX from 1 to 256, and a buffer of 4 bytes a sample inside the
+        segment"""
+        import vxdemu
+        self.assertEqual(self.stream(0, 1)[:2], (True, 3))
+        self.assertEqual(self.stream(257, 1)[:2], (True, 3))
+        self.assertEqual(self.stream(256, 0)[:3], (False, 256, 0))
+        m, hw = self.emu()
+        m.emu.add_selector(0x2237, vxdemu.BUFFER, 0x17F)     # 384 bytes
+        hw.s3d = vxdemu.S3DPort(hw.clock)
+        out, cf = self.api(m, 0x0410, EBX=96, EAX=0, ES=0x2237, EDI=0)
+        self.assertEqual((cf, out["EAX"] & 0xFFFF), (False, 96))
+        out, cf = self.api(m, 0x0410, EBX=97, EAX=0, ES=0x2237, EDI=0)
+        self.assertEqual((cf, out["EAX"] & 0xFFFF), (True, 3))
+        out, cf = self.api(m, 0x0410, EBX=4, EAX=0, ES=0x2237, EDI=0x171)
+        self.assertEqual((cf, out["EAX"] & 0xFFFF), (True, 3))
 
     def test_owners(self):
         import vxdemu

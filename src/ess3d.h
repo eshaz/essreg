@@ -9,7 +9,7 @@
  * around them: the access path (winio), the display and the messages.
  *
  * The effect is the fx.3d fields of the catalog: fx.3d.enable (mixer 50h
- * bit 3), fx.3d.run (50h bit 2, active-low reset), fx.3d.mono and
+ * bit 3), fx.3d.run (50h bit 2, active-low reset), fx.3d.monitor and
  * fx.3d.limit (50h bits 1 and 0, undocumented: the mono mode and the limit,
  * docs/SPATIALIZER.md), fx.3d.level (52h bits 5:0), and the fields of the
  * Spatializer's undocumented registers (54h-5Ah). Every other fx.3d field
@@ -46,7 +46,7 @@ enum ess3d_op {
   ESS3D_LEVEL,   // level N
   ESS3D_ADD,     // level +N, level -N, up, down
   ESS3D_LIMIT,   // limit on (arg 1), off (0) or toggle (2)
-  ESS3D_MONO,    // mono (or model) on (arg 1), off (0) or toggle (2)
+  ESS3D_MONITOR, // the effect monitor on (arg 1), off (0) or toggle (2)
   ESS3D_REG,     // reg XX YY: the register at reg to value
   ESS3D_DEFAULTS // what ESS's driver sets when Windows starts
 };
@@ -74,6 +74,7 @@ struct ess3d_cmd {
   u8 plan_reg;     // the register of S3D_PLAN_REG
   char out[128];   // /out=, the measurement's report
   char log[128];   // /log=, the file every result is appended to
+  char shot[128];  // /shot=, the panel drawn to this BMP file, then exit
   char err[80];    // what was wrong when parsing failed
 };
 
@@ -82,7 +83,7 @@ struct ess3d_state {
   u8 run;                 // fx.3d.run, 0 = held in reset
   u8 level;               // fx.3d.level
   u8 limit;               // fx.3d.limit
-  u8 mono;                // fx.3d.mono
+  u8 monitor;             // fx.3d.monitor, the effect monitor
   u8 reg[ESS3D_MAX_REGS]; // the Spatializer fields, ess3d_reg_field
 };
 
@@ -119,7 +120,21 @@ int ess3d_read(struct ess3d_state *s);
 // *s holds what the chip returned
 int ess3d_run(const struct ess3d_cmd *c, struct ess3d_state *s);
 
+// the panel's quick ways to set one thing, for a slider that moves: the
+// level (52h's other bits kept), or the register at addr (54h to 5Ah) to
+// the byte value, in one write that keeps only the bits no field covers,
+// so that 58h's fall and rise go together; each read back once into s.
+// 0, ESS3D_MISMATCH when the chip returned another value, or an error.
+// Unlike ess3d_run they read nothing else and write nothing that didn't
+// change.
+int ess3d_set_level(struct ess3d_state *s, u8 level);
+int ess3d_set_byte(struct ess3d_state *s, u8 addr, u8 value);
+
 // "3-D on, level 40 of 63"
 void ess3d_text(const struct ess3d_state *s, char *buf, unsigned size);
+
+// the name to write a file under first, path with its extension changed to
+// .$$$ as DOS's 8.3 names allow: "C:\ESS\SHOT.BMP" gives "C:\ESS\SHOT.$$$"
+void ess3d_tmp_name(const char *path, char *out, unsigned size);
 
 #endif /* ESS3D_H */

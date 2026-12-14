@@ -49,6 +49,20 @@ class DocsTest(unittest.TestCase):
                               "--check"], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_panel_help_current(self):
+        """docs/ESS3D.md has the panel's help as src/ui/layout.c has it"""
+        res = subprocess.run([sys.executable,
+                              os.path.join(ROOT, "tools", "uitips.py"),
+                              "--check"], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_manual_current(self):
+        """build/ESS3D.HLP and src/lnx/ess3d.1 are made from the manual"""
+        res = subprocess.run([sys.executable,
+                              os.path.join(ROOT, "tools", "ess3dman.py"),
+                              "--check"], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_vxd_api_md_lists_every_function(self):
         """docs/VXD_API.md has exactly the functions of the dispatch tables"""
         def table(path, label, end_re):
@@ -63,7 +77,7 @@ class DocsTest(unittest.TestCase):
                             r"\n\w+ equ|\n\w+:"))
         codes = {"%02X%02X" % (g, i)
                  for g, funcs in enumerate(groups) for i in range(len(funcs))}
-        self.assertEqual([len(g) for g in groups], [12, 4, 2, 4, 16])
+        self.assertEqual([len(g) for g in groups], [12, 4, 2, 4, 17])
 
         doc = open(os.path.join(ROOT, "docs", "VXD_API.md")).read()
         section = doc.split("## Functions", 1)[1].split("\n### ", 1)[0]

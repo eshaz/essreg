@@ -14,6 +14,7 @@ Needs Open Watcom v2 in $OW2.
 """
 
 import os
+import struct
 import subprocess
 import sys
 import unittest
@@ -92,19 +93,67 @@ class OW2BuildTest(unittest.TestCase):
         self.assertIn(1, kinds[16])                    # version
 
     def test_ess3d(self):
-        # the window procedures of the display, the tray icon, its panel,
-        # its graph and its tips, and the measurement, which plays and
-        # records through MMSYSTEM
+        # the window procedures of the display, the tray icon, its panel
+        # (drawn by ess3dpw.c, no dialog) and the measurement, which plays
+        # and records through MMSYSTEM
         self.check_windows_program(self.ne3d, "ESS3D",
                                    ("KERNEL", "USER", "GDI", "MMSYSTEM"),
-                                   {"OSD_PROC", "TRAY_PROC", "PANEL_PROC",
-                                    "GRAPH_PROC", "TIP_PROC",
+                                   {"OSD_PROC", "TRAY_PROC", "PW_PROC",
                                     "MEASURE_PROC"})
         kinds = self.resource_kinds(self.ne3d)
-        self.assertEqual(set(kinds), {3, 5, 14, 16})  # icons, dialogs, version
-        self.assertEqual(kinds[14], {"ESS3D", "ICON_ON", "ICON_OFF"})
-        self.assertEqual(kinds[5], {"PANEL", "MEASURE"})
+        self.assertEqual(set(kinds), {3, 5, 14, 16})  # icons, dialog, version
+        # the program's icon, the tray's on and off, and the limit's steps
+        self.assertEqual(kinds[14], {"ESS3D", "ICON_ON", "ICON_OFF"} |
+                         {"ICON_LIM%d" % i for i in range(1, 6)})
+        self.assertEqual(kinds[5], {"MEASURE"})
         self.assertIn(1, kinds[16])
+
+    def test_ess3ddd(self):
+        """ESS3DDD.DLL, the panel's 32-bit helper: a Win32 DLL for Windows
+        4.0, its seven exports by name, and only KERNEL32, USER32 and
+        WINMM to load it, so that it loads without DirectX too"""
+        with open(os.path.join(self.out, "ess3ddd.dll"), "rb") as f:
+            pe = f.read()
+        at = struct.unpack_from("<I", pe, 0x3C)[0]
+        self.assertEqual(pe[at:at + 4], b"PE\0\0")
+        machine, nsec, _t, _p, _n, optsize, chars = struct.unpack_from(
+            "<HHIIIHH", pe, at + 4)
+        self.assertEqual(machine, 0x14C)                 # i386
+        self.assertTrue(chars & 0x2000)                  # a DLL
+        opt = at + 24
+        self.assertEqual(struct.unpack_from("<H", pe, opt)[0], 0x10B)
+        self.assertEqual(struct.unpack_from("<HH", pe, opt + 48), (4, 0))
+        sections = [struct.unpack_from("<8sIIII", pe, opt + optsize + 40 * i)
+                    for i in range(nsec)]
+
+        def at_rva(rva):
+            for _name, vsize, va, rsize, raw in sections:
+                if va <= rva < va + max(vsize, rsize):
+                    return raw + rva - va
+            raise AssertionError("RVA %X outside the sections" % rva)
+
+        def name(rva):
+            p = at_rva(rva)
+            return pe[p:pe.index(b"\0", p)].decode()
+
+        exp_rva = struct.unpack_from("<I", pe, opt + 96)[0]
+        e = at_rva(exp_rva)
+        count, names_rva = struct.unpack_from("<I", pe, e + 24)[0], \
+            struct.unpack_from("<I", pe, e + 32)[0]
+        exports = {name(struct.unpack_from("<I", pe, at_rva(names_rva) +
+                                           4 * i)[0]) for i in range(count)}
+        self.assertEqual(exports, {"E3dOpen", "E3dDepth", "E3dColors",
+                                   "E3dBlit", "E3dClose", "E3dTick",
+                                   "E3dAck"})
+        imp = at_rva(struct.unpack_from("<I", pe, opt + 104)[0])
+        dlls = set()
+        while True:
+            dll_rva = struct.unpack_from("<I", pe, imp + 12)[0]
+            if not dll_rva:
+                break
+            dlls.add(name(dll_rva).upper())
+            imp += 20
+        self.assertEqual(dlls, {"KERNEL32.DLL", "USER32.DLL", "WINMM.DLL"})
 
     def test_esfmrec(self):
         # its window, and ESS's wave input through MMSYSTEM

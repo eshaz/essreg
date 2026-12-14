@@ -35,9 +35,9 @@ double-click on a register of *Raw registers* opens, has the wheel on its
 slider too.
 
 The pages also include the registers that the data sheet leaves out but the
-drivers use, marked *(undocumented)*: the 3-D limit and mono bits (mixer 50h
-bits 0 and 1), the 3-D registers 54h, 56h, 58h and 5Ah, and bits 7:5 and 2
-of controller register A8h. [docs/REGISTERS.md](docs/REGISTERS.md) and
+drivers use, marked *(undocumented)*: the 3-D limit and monitor bits (mixer
+50h bits 0 and 1), the 3-D registers 54h, 56h, 58h and 5Ah, and bits 7:5 and
+2 of controller register A8h. [docs/REGISTERS.md](docs/REGISTERS.md) and
 [docs/SPATIALIZER.md](docs/SPATIALIZER.md) describe them. The *Plug and
 Play* page shows the optional logical devices (MPU-401, CD-ROM, modem and
 general-purpose) under the numbers that the card's PnP header gives them,
@@ -122,227 +122,26 @@ bank at the next open.
 
 ## [`ess3d.exe`](build)
 
-ess3d switches the ES1869's 3-D effect, the Spatializer, from the command
-line. It shows the new setting for a moment and exits, which makes it
-suitable for keys: a shortcut's *Shortcut key*, or keyboard software that
-runs a command. It reaches the card in the same ways as essctl, through the
-register interface of the rebuilt `ES1869.VXD`, directly with ESS's driver,
-or from a simulated chip with `/sim`.
+ess3d controls the ES1869's 3-D effect, the stereo enhancement that ESS
+calls the Spatializer, in Windows 98 and in Linux. It switches the effect
+and sets its level from the command line, which suits keyboard shortcuts
+(`ess3d toggle`, `ess3d level 40`, `ess3d limit on`), and confirms each
+change in a small box at the bottom of the screen. `ess3d tray` adds an icon
+to the taskbar that shows whether the effect is heard and how far the limit
+holds it down. A click on the icon opens a panel with every setting of the
+effect, drawn the same in Windows 98 and in Linux: a diagram of the signal
+path as measured, graphs of what the effect does by frequency and over time,
+the level, and the limit's levels and rates. `ess3d measure` finds out what
+each setting does, without a microphone.
 
-The new setting appears in a small box at the bottom of the screen for 1.5
-seconds, on top of everything else, and the box never takes the focus from
-the game or program in front. If you press the key again while the box is
-up, the same box shows the newer setting instead of a second box opening. A
-click closes the box.
-
-Commands run in order, so `ess3d on level 40` switches 3-D on and then sets
-the level. `ess3d tray` puts an icon in the taskbar's tray with a panel of
-every 3-D setting ([below](#the-tray-icon)).
-
-```
-ess3d [options] command [command...]
-
-on                3-D on (also releases it from reset)
-off               3-D off (bypassed)
-toggle            off if it's on, on if it's off or held in reset
-level N           level 0 to 63, or N% of 63
-level +N, -N      up or down N steps, stopping at 0 and 63
-up [N], down [N]  up or down N steps, 4 if N is left out
-reset             reset the effect, keeping on/off and the level
-hold              hold the effect in reset (on or reset releases it)
-limit on, off, toggle   the limit on the width (mixer 50h bit 0,
-                  undocumented)
-mono on, off, toggle    the mono mode, stereo made from the mono sum
-                  (mixer 50h bit 1, undocumented), also called model
-reg XX YY         Spatializer register XX (54, 56, 58 or 5A) to YY, in hex
-defaults          what ESS's driver sets when Windows starts: 3-D on,
-                  level 63, limit off, 54h-5Ah 8Fh, 95h, 94h and 80h
-show              change nothing, show the setting
-tray              the tray icon, or the panel if it's already there
-exit              close the tray icon
-measure [quick | 54 | 56 | 58 | 5A]   measure what each setting does to
-                  the sound, alone on the command line (below)
-
-/q                no box and no message boxes (problems go to ESS3D.LOG,
-                  or to the /log= file)
-/t=1500           how long the box stays, in ms
-/log=file         append each result to a file, problems too
-/out=file         the measurement's report, ESS3D.TXT if left out
-/sim, /base=220, /cfg=800, /novxd   as for essctl
-
-Examples:
-ess3d toggle
-ess3d up 8
-ess3d on level 50%
-ess3d limit toggle
-ess3d reg 54 A0
-```
-
-A bad command shows a message box with the usage, unless you give `/q`.
-Other problems, such as a missing ES1869, show in the box at the bottom of
-the screen for 3 s and go to the log. No message box waits behind a
-full-screen game, and pressing the key again doesn't pile them up. With
-ESS's driver, ess3d can't reach the card while a DOS program has the sound
-device, so it says so and changes nothing. The rebuilt `ES1869.VXD` has no
-such limit.
-
-The exit code is 0 when the command worked, 1 when the chip returned other
-values than were written, 2 when it failed, and 3 for a bad command line.
-
-The data sheet doesn't describe registers 54h-5Ah or the limit and model
-bits. ESS's drivers set them when Windows starts, but what they do isn't
-known yet. The model is most likely the effect's own rendering of the space,
-which you can hear in place of your tuning, the limit lets the effect widen
-the image toward the model, and the registers most likely shape the effect.
-[docs/SPATIALIZER.md](docs/SPATIALIZER.md) has what is known and how it was
-found.
-
-### Measuring the 3-D effect
-
-`ess3d measure` finds out what each of these settings does, without a
-microphone. It plays test tones on the Audio 2 wave device and records them
-on Audio 1 from record source 7, which is the effect's own output before the
-master volume, so the speakers play the tones only faintly. For each setting
-it measures how much of a tone in both channels (M) and of a tone in
-opposite phase (S) comes out as M and as S, and in which phase, at 11
-frequencies from 100 Hz to 10 kHz. Other runs show the level at which the
-limit holds the effect, where panned sounds come out, and how fast the limit
-moves, in dB a second. Glides from 50 Hz to 12.8 kHz give the response and
-its phase in detail, and step runs show how the limit moves. The report ends
-with every property of the effect that this shows. It needs ESS's wave
-devices, so close programs that play or record first.
-
-`ess3d measure` takes about 8 minutes and `measure quick` about 2. Parts of
-the full plan in more detail: `measure limit` tries each bit of 54h-5Ah with
-the limit on in about 8, `measure window` tests the limit's two levels in
-about 4, `measure chirp` reads the boost's filters with gliding tones in
-about 1, and `measure 58` tries one register from 00h to FFh. A window shows
-the progress, and the report goes to `ESS3D.TXT` next to ess3d.exe, or to
-the `/out=` file. ess3d puts the mixer back at the end, and if the
-measurement is ended by force, the next ess3d puts it back.
-[docs/SPATIALIZER.md](docs/SPATIALIZER.md#measuring-on-the-card) explains
-the report, and what one card showed: the boost is a band-pass with a zero
-at 0 Hz and poles near 380 and 540 Hz, 52h sets it in steps of 0.75 dB, and
-the model makes the stereo image from the mono sum. With the limit on, 54h
-and 56h each set a level of the S out, the register's value over 91 times
-the M, plus a fixed part that 5Ah sets: the limit lowers the boost while the
-S out is over both levels and raises it while it is under 54h's. 58h sets
-how fast the limit lowers the boost and how much slower it raises it again.
-With the limit off, 54h-5Ah do nothing.
-
-### Putting ess3d on a key
-
-In Windows 98, a desktop shortcut can run ess3d from a key:
-1. Copy `build\ess3d.exe` to `C:\ESSREG`.
-2. Right-click the desktop and choose *New* > *Shortcut*. Enter the command
-   line `C:\ESSREG\ESS3D.EXE toggle`, and name the shortcut `3-D toggle`.
-3. Right-click the shortcut and choose *Properties*, then click in *Shortcut
-   key* and press a key. Windows makes it Ctrl+Alt plus that key.
-4. Make one shortcut for each command, for example `ess3d up` and
-   `ess3d down` on two more keys.
-
-Shortcut keys work only for shortcuts on the desktop or in the Start menu.
-Keyboard software with keys that run a program takes the same command lines.
-
-The 3-D controls of the Windows mixer write the same registers as ess3d, and
-the last write wins. ESS's driver calls them *Spatializer Enable* and *3D
-Effect* ([docs/DRIVER_CONFIG.md](docs/DRIVER_CONFIG.md#23-mixer-state)). The
-mixer doesn't see ess3d's changes, so its controls keep their own values,
-and ESS's driver writes its own 3-D setting back each time it is enabled,
-when Windows starts and when it resumes from standby. Full-screen DirectX
-games draw over the box, so it may not show there, but the setting still
-changes.
-
-### The tray icon
-
-`ess3d tray` puts an icon in the taskbar's tray, next to the clock. The icon
-shows a green *3D* while the effect is heard and turns gray while the effect
-is off or held in reset, and its tooltip shows the setting. A click on the
-icon, with either button, opens a small panel with every 3-D setting. It is
-laid out like ESS's own 3-D panel, *ES938 Controls* in ESS's OS/2 drivers,
-with a group for each stage that the sound goes through:
-* *Spatializer*, the effect itself, with a switch for each bit of mixer 50h,
-  so that every value can be set. *On* (bit 3) turns it on, and *Hold in
-  reset* (bit 2 clear) keeps it in reset, which is as good as off. *Stereo*
-  widens the program's own stereo: it adds a band-pass copy of the S, the
-  difference of the two channels. *Mono* (bit 1) makes a stereo effect from
-  the mono sum instead: the S comes from the M through the same band-pass,
-  and the program's own S is dropped. *Effect* (52h) sets how much, up to
-  +16.8 dB near 450 Hz at 63, 0.75 dB less for each step under it. *Reset*
-  resets the effect.
-* *Automatic effect level* (50h bit 0, ESS's *3D Limit*). With it *On*, the
-  effect lowers its own boost while the S that it makes is over a level set
-  against the M, and raises it again once the S is under, as a compressor
-  would on the effect alone. A program that is already wide then gets less
-  effect, and a narrow one the full effect. Its rows are, as one card
-  measured them ([docs/SPATIALIZER.md](docs/SPATIALIZER.md)):
-  * *Lower above* (56h): the effect is lowered while its S is over this
-    level and the raise level, M +4.3 dB at 95h.
-  * *Raise below* (54h): the effect is raised while its S is under this
-    level, M +3.9 dB at 8Fh. The S is held at the higher of the two.
-  * *Fixed level* (5Ah): a level added to both, -36.3 dBFS at 80h, so that
-    quiet sound keeps the full effect.
-  * *Lower speed* (58h bits 3:0, n): 257.5 / (n + 1) dB a second, 51.5 at 4.
-  * *Raise speed* (58h bits 7:4, h): the lower speed over h + 1, 5.15 dB a
-    second at 9.
-
-Each row has a text field and a slider to its right over the whole range of
-the field, in steps of one, with a word at each end of the slider and what
-the value does after it, which follows the slider as it moves. With the
-rebuilt `ES1869.VXD`, the value is written as the slider moves, and with
-ESS's own only when you let go of it. While the slider moves, only its field
-is written, and the rest of the panel, the icon's tooltip and the log follow
-once it stops. The text field takes 54h, 56h and 5Ah in hex and the others
-in decimal, and writes the value when you press Enter or leave the field. A
-value out of range is not written, and a tip under the field gives the
-range. The mouse wheel moves the slider under the pointer one step a notch,
-up as the wheel turns away from you. Every setting has a tip that says what
-it does, which shows when the mouse rests on it. Under the groups:
-* *Hide graph* hides the graph left of the groups and makes the panel
-  narrower, and *Show graph* brings it back. The graph is shown at first,
-  and ess3d keeps the choice in `ESS3D.INI` next to `ESS3D.EXE`, as `Graph=`
-  in its `[Tray]` section.
-* *Defaults* sets what ESS's driver sets when Windows starts.
-* *Close* removes the icon and ends ess3d, as `ess3d exit` does.
-
-Left of the groups, a graph shows what the setting does to the sound, from
-the effect of `/sim`, which follows one card's measurements. It follows each
-change, and a slider while you drag it: up to 25 times a second, and on a
-slow PC less often, so that drawing it takes at most a quarter of the time
-and the slider keeps up with the mouse. It has two panes:
-* *Width by frequency* is what the effect does to the S at each frequency,
-  in dB: the program's own stereo with *Stereo*, or the S made from the mono
-  sum with *Mono*. With the automatic level on, a dotted curve shows the
-  same where the automatic level holds a wide passage.
-* *Width over time* is the S against the M, in dB, in a passage as wide as
-  the measurement's: an M at -24 dBFS and an S as loud for 2 seconds, and
-  then the S 12 dB lower. With the automatic level on, it shows the effect
-  lowered at the lower speed down to the *Lower above* level, and raised
-  again at the raise speed, with the two levels dashed, red for lower and
-  green for raise. Where the two are at the same height, their dashes take
-  turns.
-
-The panel closes when you click somewhere else, click the icon again or
-press Esc. Every change is read back once it is made, so the panel shows
-what the chip returned. The icon follows ess3d's commands and essctl's 3-D
-settings, and with the rebuilt `ES1869.VXD` it also reads the setting every
-3 seconds, so it follows the Windows mixer too. The panel has every field of
-the Spatializer registers in essctl's list, so one found later appears in
-the panel, in `ess3d reg` and in essctl. `ess3d reg 58 94` still sets the
-whole of 58h, both speeds at once.
-
-To have the icon at every start of Windows, put a shortcut with the command
-line `C:\ESSREG\ESS3D.EXE tray` in the Start menu's *Programs* > *StartUp*
-folder. A second `ess3d tray` opens the panel of the icon that is already
-there, so the same command also works on a key. The tray icon needs Windows
-95 or later, because ess3d is a 16-bit program and reaches the tray through
-Windows 95's 32-bit shell.
-
-Close the icon with *Close* or `ess3d exit` before you copy a new
-`ESS3D.EXE` over the old one, and start it again afterwards. While the icon
-runs, Windows starts every ess3d from the copy that is already loaded, and
-not from the new file, so a second `ess3d tray` would open the old panel. If
-the file is replaced anyway, the panel says so in a tip under *Close*.
+[docs/ESS3D.md](docs/ESS3D.md) is ess3d's manual. It covers installing
+ess3d, the tray icon, the panel part by part, the command line, keyboard
+shortcuts, the measurement and ess3d in Linux, and ends with
+troubleshooting. `build/ESS3D.HLP` is the same manual as a Windows help
+file, which the icon's menu and F1 in the panel open, and `src/lnx/ess3d.1`
+is its man page. [docs/SPATIALIZER.md](docs/SPATIALIZER.md) explains how the
+effect works, and [docs/S3DMEASURE.md](docs/S3DMEASURE.md) how it was
+measured.
 
 ## [`esfmrec.exe`](build)
 

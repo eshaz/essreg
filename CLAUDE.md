@@ -12,39 +12,42 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   commands of `ess3d.exe`), `fmrec` (esfmrec's WAV header, file names and
   levels), `s3dmeas` (ess3d's measurement of the 3-D effect, with an effect
   in `s3dsim` that follows one card's measurement, for the tests, /sim and
-  the tray panel's graph), `wavestat` (what ES1869.DRV is doing, read from
-  its data segment for essctl), `drvinst` (essinst's checks of the drivers,
-  and its staging through WININIT.INI), `sb16t` (sb16test's checks of a
-  Sound Blaster 16, which the tests also run on the host), `essp`
-  (essprobe's cases of the bare chip, also run on the host), `tears` (the
-  torn readings of a DMA count, for sb16test, essprobe and esswchk), `wchk`
-  (esswchk's measures and verdicts, also run on the host), `midifile` (the
-  standard MIDI files that esswchk plays to their end), `sbtsound` (the
-  tones and DTMF markers of the recorded runs), `dosplat` (the DOS programs'
-  clock, interrupt, report and crash-safe files) and `piix4` (the Intel
-  PIIX4's Type F DMA registers, read for the machine lines of essprobe and
-  sb16test, and changed by `essreg tf` and essprobe's typef group only in
-  the register that names the card's channel). `src/essp0.asm` is essprobe's
-  window on the 8237 under EMM386, a port trap's handler, which
-  `tools/build_essp0.py` turns into `src/essp0.h`.
+  the panel's graph, which `s3dmodel` turns into integers), `s3dstrm` (the
+  processor's output read from 5Eh's port, as the panel's meters and
+  goniometer, with its kernels in C, in MMX for ess3d.exe in
+  `src/win/s3dmmx.asm`, and in GCC's MMX intrinsics), `wavestat` (what
+  ES1869.DRV is doing, read from its data segment for essctl), `drvinst`
+  (essinst's checks of the drivers, and its staging through WININIT.INI),
+  `sb16t` (sb16test's checks of a Sound Blaster 16, which the tests also run
+  on the host), `essp` (essprobe's cases of the bare chip, also run on the
+  host), `tears` (the torn readings of a DMA count, for sb16test, essprobe
+  and esswchk), `wchk` (esswchk's measures and verdicts, also run on the
+  host), `midifile` (the standard MIDI files that esswchk plays to their
+  end), `sbtsound` (the tones and DTMF markers of the recorded runs),
+  `dosplat` (the DOS programs' clock, interrupt, report and crash-safe
+  files) and `piix4` (the Intel PIIX4's Type F DMA registers, read for the
+  machine lines of essprobe and sb16test, and changed by `essreg tf` and
+  essprobe's typef group only in the register that names the card's
+  channel). `src/essp0.asm` is essprobe's window on the 8237 under EMM386, a
+  port trap's handler, which `tools/build_essp0.py` turns into
+  `src/essp0.h`.
 * `src/win/` holds `essctl.exe`, the 16-bit Windows control panel, and
   `ess3dw.c`, the Windows side of `ess3d.exe`, which sets the 3-D effect
-  from the command line for keys. `ess3dtr.c` is ess3d's tray icon and
-  panel, with a graph of what the 3-D settings do, whose icons come from
-  `tools/ess3dico.py`, and `ess3dms.c` its measurement of the 3-D effect,
-  played on Audio 2 and recorded from record source 7. `esfmrec.c` records
-  the FM digitally to a WAV file, and `essinst.c` installs the rebuilt
-  drivers and restarts Windows. `esswchk.c` checks the drivers' fixes on the
-  card in Windows 98, which ESSCHECK starts through the StartUp folder;
-  without options it runs the whole check from Windows, essinst and then
-  ExitWindowsExec into `ESSCHECK.BAT /W`. `midireg.c` is the MIDI list of
-  the Multimedia control panel and the card's MIDI drivers, where essinst
-  adds ESFMOPL3.DRV, the OPL3 device's driver, and esswchk reads them.
-  `wheel.c` gives the sliders of essctl and ess3d the mouse wheel.
-  `esfmcfg.c` is `ESFMCFG.DLL`, the box of the two devices' patch banks
-  (`Bank=` and `Opl3Bank=`), which the Settings button of either MIDI driver
-  opens, and which essinst puts in the `SYSTEM` folder with the banks of
-  `build/BANKS` in `SYSTEM\ESFMBANK`.
+  from the command line for keys. `ess3dtr.c` is ess3d's tray icon, whose
+  icons come from `tools/ess3dico.py`, `ess3dpw.c` the window of its panel,
+  and `ess3dms.c` its measurement of the 3-D effect, played on Audio 2 and
+  recorded from record source 7. `esfmrec.c` records the FM digitally to a
+  WAV file, and `essinst.c` installs the rebuilt drivers and restarts
+  Windows. `esswchk.c` checks the drivers' fixes on the card in Windows 98,
+  which ESSCHECK starts through the StartUp folder; without options it runs
+  the whole check from Windows, essinst and then ExitWindowsExec into
+  `ESSCHECK.BAT /W`. `midireg.c` is the MIDI list of the Multimedia control
+  panel and the card's MIDI drivers, where essinst adds ESFMOPL3.DRV, the
+  OPL3 device's driver, and esswchk reads them. `wheel.c` gives the sliders
+  of essctl and ess3d the mouse wheel. `esfmcfg.c` is `ESFMCFG.DLL`, the box
+  of the two devices' patch banks (`Bank=` and `Opl3Bank=`), which the
+  Settings button of either MIDI driver opens, and which essinst puts in the
+  `SYSTEM` folder with the banks of `build/BANKS` in `SYSTEM\ESFMBANK`.
 * `src/vxd/` holds `ES1869.VXD` as NASM source, made by `tools/vxd2asm.py`.
   `essext.asm` adds the register API, the DOS box improvements (the virtual
   FM chip, Windows' mixer around a DOS program, the DACs' modes for it, and
@@ -96,6 +99,20 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   channel trapped (QPI, HDPMI32i) or read back from the controller (EMM386)
   instead of VDMAD. The chip takes a byte per DMA cycle on any channel, so
   no transfer may go to a 16-bit channel as words.
+* `src/ui/` holds the 3-D panel of ess3d on Windows and Linux alike, which
+  draws itself in bands of 8-bit pixels without floating point (`panel`,
+  `layout`, `widget`, `graph`, `gfx`, `font`, `theme`; the fonts, icons and
+  the cards' print are text in `src/ui/glyphs`, which `tools/uifont.py`
+  turns into `fontdat.c` and `artdat.c`, the print drawn by
+  `tools/uipattern.py` into `pattern.txt`), and `src/lnx/` ess3d on Linux:
+  the panel in an X11 window or on the console's framebuffer, and the chip
+  through the snd-es1869 driver's ALSA controls and register hwdep
+  (`lnxchip`). `tools/uishot.py` draws the panel's states to PNG files,
+  `tools/uitips.py` writes the panel's help from `layout.c` into the manual,
+  [ESS3D.md](docs/ESS3D.md), and `tools/ess3dman.py` makes the manual into
+  the help file `build/ESS3D.HLP` and the man page `src/lnx/ess3d.1`, with
+  `tools/winhelp.py`, which writes and reads WinHelp 4.0 files
+  (`tests/test_winhelp.py`).
 * `tools/` holds the builders, the RE tools, `guard.py`, `wineshot.sh`,
   `dualwav.py`, which makes 4-channel files for dual playback,
   `hdpmifix.py`, which fixes HDPMI32i, and `sb16rec.py`, `essprec.py` and
@@ -126,6 +143,7 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   [MIDI_SUITE.md](docs/MIDI_SUITE.md), [VXD_API.md](docs/VXD_API.md),
   [VXD_INTERNALS.md](docs/VXD_INTERNALS.md),
   [SPATIALIZER.md](docs/SPATIALIZER.md),
+  [S3DMEASURE.md](docs/S3DMEASURE.md), [ESS3D.md](docs/ESS3D.md),
   [DRIVER_CONFIG.md](docs/DRIVER_CONFIG.md),
   [AUDIO_PIPELINE.md](docs/AUDIO_PIPELINE.md), [AUDIO1.md](docs/AUDIO1.md),
   [SB16.md](docs/SB16.md), [ESSSB16.md](docs/ESSSB16.md),
@@ -175,6 +193,10 @@ tools/ow2build.sh $OW2
 python3 tools/regdoc.py                # the register docs, from esscat.tbl
 python3 tools/gmcheck.py               # build/GMCHECK.MID
 python3 tools/ess3dico.py              # the tray icons, src/win/ess3d*.ico
+python3 tools/uitips.py                # the panel's help into docs/ESS3D.md
+python3 tools/ess3dman.py              # build/ESS3D.HLP and src/lnx/ess3d.1
+python3 tools/uipattern.py             # the cards' print, then uifont.py
+python3 tools/uifont.py                # src/ui/fontdat.c and artdat.c
 
 # a 4-channel file for dual playback
 python3 tools/dualwav.py same in.wav out.wav
@@ -428,18 +450,90 @@ tools/wineshot.sh run ess3d.exe /sim tray
   essctl (`src/wavestat.c` and `src/win/wavelive.c`). A change to its layout
   bumps its version word, and the next version is 3.
 * **Spatializer registers.** A new one goes in `src/esscat.tbl` as an
-  `fx.3d.*` field on `PG_EFFECTS`, and essctl, `ess3d reg` and the tray
-  panel pick it up from there (`ess3d_regs()` in `src/ess3d.c`), up to
-  `ESS3D_MAX_REGS`. Its value at Windows start goes in `driver_regs`, for
-  `ess3d defaults`. What its value does goes in `cat_unit()`
-  (`src/esscat.c`), with an `FMT_3D_*` format, so that essctl and the panel
-  show it next to the slider.
+  `fx.3d.*` field on `PG_EFFECTS`, and essctl and `ess3d reg` pick it up
+  from there (`ess3d_regs()` in `src/ess3d.c`, which leaves read-only fields
+  out), up to `ESS3D_MAX_REGS`. Its value at Windows start goes in
+  `driver_regs`, for `ess3d defaults`. What its value does goes in
+  `cat_unit()` (`src/esscat.c`), with an `FMT_3D_*` format, so that essctl
+  and the panel show it next to the slider. 5Eh, the effect's live gain, is
+  read-only (`fx.3d.gain`); the panel reads it every 100 ms or so.
+* **What the Spatializer does** comes from the measurements first
+  ([S3DMEASURE.md](docs/S3DMEASURE.md)), then Desper's patent, and the data
+  sheets and the drivers outside this repository last, since they cover only
+  part of the processor ([SPATIALIZER.md](docs/SPATIALIZER.md)). Name a
+  control or a register for what the measurements show it does. 50h bit 1 is
+  the effect *monitor*: the band-pass takes the M and the program's own S
+  drops, so the S out is the effect's output alone. Call it the monitor in
+  the panel, the commands, the catalog (`fx.3d.monitor`), the measurement
+  and the docs, never a source or a mono setting; `mono` and `model` are
+  only old names that `ess3d` and old profiles (`fx.3d.mono`, `old_keys` in
+  `src/esscat.c`) still take, and the ALSA control keeps the driver's name,
+  "3D Control - Mono Switch".
+* **The output stream** (`src/s3dstrm.c`, the panel's STREAM). A back end
+  reads it only while the panel shows and STREAM is on: 5Ch with bit 5 set
+  and bit 6 (the hold, which also freezes the limit's input) clear, then a
+  read of 5Ch and four of 5Eh a sample, each register through the driver
+  (winio's bracket in Windows, only where `winio_can_poll()`, the hwdep in
+  Linux), and 5Ch put back after each burst, so that other readers of 5Eh,
+  the tray's included, find the gain counter. The port latches nothing: a
+  word comes from the conversion current as it is read, so keep the reads of
+  a sample together. The kernels' C versions say what they give, and the MMX
+  ones give it bit for bit: `tests/test_s3dmmx.py` runs `src/win/s3dmmx.asm`
+  in a 16-bit emulator and GCC's intrinsics against the C, and `t_s3dstrm`
+  the meters. A kernel's sums stay exact in 32 bits for `S3DS_MAX` samples,
+  and the asm keeps BP, SI, DI, DS and the 32-bit registers' upper halves
+  and ends with EMMS. The simulated output (`panel_sim`) is the same in
+  every build, so that a shot of `/sim` or `--sim` matches the host's.
+* **The 3-D panel** (`src/ui`). It has no floating point, no system call and
+  no timer: it draws what `panel_dirty()` names in bands, with at most 64
+  colors, each exact in RGB565, so that Windows' 8-bit DIB and the Linux
+  displays show the same pixels. An input only changes the panel's
+  registers. Once no more input waits (Windows: no mouse or key message for
+  the panel, and at the latest at the next tick; Linux: the pass that took
+  all the waiting input), the back end writes the ones `panel_changed()`
+  names, a slider's register alone, as a whole byte, and read back once
+  (`ess3d_set_level`, `ess3d_set_byte`: 58h holds both rates) and 50h's
+  switches through `ess3d_run`, and calls `panel_model()`, so that the chip
+  and the graphs follow a drag or the wheel and a slow machine leaves out
+  steps of them, never of the input. The model works out only the parts
+  whose registers changed (`gr_need`), and only the graphs that show them
+  are drawn again. The controls sit in rows that the arrow keys follow, and
+  the three graphs (frequency, the limit's levels, the limit over time) show
+  at once. The signal-flow diagram (`w_flow`) draws the effect as measured,
+  every block where SPATIALIZER.md's "How the processor works" puts it: both
+  matrices take both inputs, *Level* is the gain after the band-pass, and
+  the limit is the loop that moves that gain from the side out and the mid,
+  never a stage of the sound. Each control's help is its text in `layout.c`,
+  and each block of the diagram has its own in `lay_flow_tips` (its box in
+  `widget.c`, `WF_*`), saying what the part does and shows, its curves, lit
+  areas and lit blocks included. `tools/uitips.py` writes them into the
+  manual ([ESS3D.md](docs/ESS3D.md#the-parts-of-the-panel)), and
+  `tools/ess3dman.py` into the help file and the man page, a topic each,
+  numbered `LAY_TOPIC_CTL` plus the control or `LAY_TOPIC_BLOCK` plus the
+  block; `tests/test_docs.py` checks all three, so run both tools after
+  changing a help or the manual. The help comes by itself only while *Tips*
+  is ticked, which the back end keeps (`PANEL_PREFS`: `ESS3D.INI` on
+  Windows, `ess3d.conf` on Linux), and F1 shows it either way; F1 again
+  answers `PANEL_MANUAL`, which Windows opens with WinHelp at the part's
+  topic (`panel_topic`). Text on a printed card goes through `w_text` or
+  `W_PRINT`, which keep a margin of the face around it. The graphs' traces
+  are antialiased on a green ramp and only ever brighten what is under them
+  (`lit` in `graph.c`, reading back with `gfx_get`), so anything under a
+  trace is drawn before it. On Windows, `ess3dpw.c` keeps the drawn panel in
+  memory, a band a block, draws what `panel_dirty()` names into it at once,
+  hidden or not, and only copies it in WM_PAINT; the tray draws it whole as
+  it starts (`pw_prepare`). `tests/host/t_s3dui.c` checks banded against
+  whole drawing, every pixel's color, every text's fit, every help bubble
+  within the panel, the diagram's blocks, *Tips*, the keys' grid and the
+  input; regenerate `src/ui/fontdat.c` and `artdat.c` after changing a glyph
+  or the print.
 * **Ranged settings** (levels, and signed and raw values) are a text field
-  with a slider on its right, in steps of one, in essctl, in its bit editor
-  and in the tray panel. The mouse wheel moves the slider under the pointer
-  one step a notch, so a window with sliders gets its messages through
-  `wheel_get` (or `wheel_dialog` for a modal one): a 16-bit WM_MOUSEWHEEL
-  loses the turn, which USER32's PeekMessageA keeps.
+  with a slider on its right, in steps of one, in essctl and in its bit
+  editor, and a readout with a slider on its right in the 3-D panel. The
+  mouse wheel moves the slider under the pointer one step a notch, so a
+  window with sliders gets its messages through `wheel_get` (or
+  `wheel_dialog` for a modal one): a 16-bit WM_MOUSEWHEEL loses the turn,
+  which USER32's PeekMessageA keeps.
 * **The VxD API from essctl.** Of ESS's functions, essctl calls only the
   *info* functions, and 0002 and 0003 as
   [VXD_API.md](docs/VXD_API.md#ownership-and-port-trapping) describes. It
@@ -451,9 +545,10 @@ tools/wineshot.sh run ess3d.exe /sim tray
     a hotkey, a recording or a timer, because it waits behind a full-screen
     game. Log the problem instead, or use ess3d's box.
   * Write a file as `NAME.$$$`, check it, then rename it over the old one
-    (profiles, `esfmpat`). `_commit` what has to survive a crash (logs,
-    esfmrec's WAV header), and check `close` and the number of bytes
-    written, for a full disk.
+    (profiles, `esfmpat`). A screenshot (`ess3d /shot=`) goes straight to
+    its own name, a plain bitmap, since nothing depends on it. `_commit`
+    what has to survive a crash (logs, esfmrec's WAV header), and check
+    `close` and the number of bytes written, for a full disk.
   * A program that leaves the chip changed while it runs first writes what
     to put back (esfmrec's `ESFMREC.RST`), and deletes that file once the
     chip is back.

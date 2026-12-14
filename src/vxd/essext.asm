@@ -29,6 +29,11 @@
 ;                                 BH = Audio_Base+Ch status, DX = ADI flags
 ;   040D  take the DSP for a recording: a DOS program gives it up and gets a
 ;         virtual Sound Blaster (Windows only)
+;   040E  MIDI drivers declared to Windows      -> AX bit 0 = ESFMOPL3.DRV
+;   040F  Windows' clock       -> EDX:EAX = PIT ticks since Windows started
+;   0410  the 3-D processor's output, a burst  BX = samples (1-256), AL bit
+;         0 = one a rising edge of 5Ch bit 7, ES:DI -> 4 bytes a sample
+;         -> AX = samples, DX = the samples read without their edge
 ;
 ; Notes:
 ;
@@ -85,7 +90,10 @@
 ;
 ; Licensed under GPL Version 3.0
 
-ESSREG_VERSION          equ 0x0131
+ESSREG_VERSION          equ 0x0132
+ESSREG_STREAM_MAX       equ 256         ; 0410's samples at most
+ESSREG_STREAM_POLLS     equ 200         ; reads of 5Ch for one edge, about
+                                        ; 4 of the clock's 45 us periods
 ESSREG_COUNT_AGREE      equ 32          ; two readings of a moving channel
 ESSREG_COUNT_TRIES      equ 4           ; this close agree; readings at most
 ESSREG_FEATURES         equ 0xFFFF      ; mixer, controller, ports, config,
@@ -500,6 +508,14 @@ ESSREG_Port_Owner:
 ; segment: in V86 mode a 64K segment, in protected mode a present,
 ; writable, expand-up segment whose limit covers it
 ESSREG_Map_Buffer:
+        push    ebx
+        mov     ebx,0x7F
+        call    ESSREG_Map_Length
+        pop     ebx
+        ret
+
+; the same for a buffer whose last byte is at EBX (below 64K)
+ESSREG_Map_Length:
         push    eax
         push    ecx
         push    edx
@@ -529,9 +545,9 @@ ESSREG_Map_Buffer:
         jnz     .bad                    ; expand-down
         lsl     ecx,dx
         jnz     .bad
-.limit: cmp     ecx,byte 0x7F
+.limit: cmp     ecx,ebx
         jb      .bad
-        sub     ecx,byte 0x7F
+        sub     ecx,ebx
         cmp     eax,ecx
         ja      .bad
         add     esi,eax
@@ -6186,6 +6202,104 @@ ESSREG_API_Time:
         clc
         ret
 
+; --- 0410: the 3-D processor's output ---------------------------------------
+
+; BX samples of the processor's L and R outputs into ES:DI, 4 bytes each as
+; the port gives them: L's low and high byte, then R's, offset binary. With
+; 5Ch bit 5 set (and bit 6, the hold, clear) 5Eh reads them, a read of 5Ch
+; starts a sample at L's low byte, and the next four reads of 5Eh move
+; through it. Nothing latches: each byte comes from the conversion current
+; at its read, on the processor's clock of 22049.5 Hz, which 5Ch bit 7
+; shows as a square wave. With AL bit 0 a sample waits for the clock's
+; rising edge, so that each is a conversion of its own, one after another,
+; read before the next comes. Without it the samples follow each other as
+; quickly as the port allows, about 7 us apart on the ISA bus. A sample's
+; reads, and its wait for the edge, run with interrupts off, about 50 us at
+; most, and put back the mixer index. A wait that sees no edge within
+; ESSREG_STREAM_POLLS reads gives up and reads the rest without waiting:
+; DX counts the samples read so. 5Ch is put back as it was (its bit 7 is
+; the clock, read only). Reads of 5Ch and 5Eh change nothing in the sound.
+; EBX bit 16 is set while the samples wait for the edge
+ESSREG_API_Stream:
+        call    ESSREG_Get_ADI
+        jc      .done
+        movzx   ecx,word [ebp+Client_EBX]       ; samples
+        lea     eax,[ecx-1]
+        cmp     eax,ESSREG_STREAM_MAX - 1
+        ja      .param
+        lea     ebx,[ecx*4-1]                   ; the buffer's last byte
+        call    ESSREG_Map_Length               ; ESI = the buffer
+        jc      .done
+        movzx   edx,word [edi+ADI_AudioBase]
+        mov     ah,0x5C
+        call    ESSREG_Mix_Read
+        and     al,0x7F
+        push    eax                             ; 5Ch as it was
+        and     al,0x1F
+        or      al,0x20                         ; 5Eh reads the output, live
+        call    ESSREG_Mix_Write
+        xor     ebx,ebx                         ; samples without their edge
+        test    byte [ebp+Client_EAX],1
+        jz      .first
+        or      ebx,0x10000                     ; wait for the edges
+.first: add     edx,byte 4                      ; EDX = the mixer index
+.sample:
+        pushfd
+        cli
+        in      al,dx
+        mov     ah,al                           ; AH = the index as it was
+        mov     al,0x5C
+        out     dx,al
+        inc     edx                             ; the data port
+        test    ebx,0x10000
+        jnz     .pace
+        in      al,dx                           ; 5Ch: the sample starts
+        jmp     .read
+.pace:  mov     edi,ESSREG_STREAM_POLLS
+.low:   in      al,dx                           ; each read of 5Ch starts the
+        test    al,0x80                         ; sample again: wait for the
+        jz      .high                           ; clock low...
+        dec     edi
+        jnz     .low
+        jmp     .late
+.high:  in      al,dx                           ; ...then high
+        test    al,0x80
+        jnz     .read
+        dec     edi
+        jnz     .high
+.late:  inc     bx                              ; no edge: the rest as they
+        and     ebx,0xFFFF                      ; come
+.read:  dec     edx
+        mov     al,0x5E
+        out     dx,al
+        inc     edx
+        in      al,dx                           ; L, low byte
+        mov     [esi],al
+        in      al,dx                           ; L, high byte
+        mov     [esi+1],al
+        in      al,dx                           ; R, low byte
+        mov     [esi+2],al
+        in      al,dx                           ; R, high byte
+        mov     [esi+3],al
+        dec     edx
+        mov     al,ah
+        out     dx,al                           ; the index as it was
+        popfd
+        add     esi,byte 4
+        dec     ecx
+        jnz     .sample
+        sub     edx,byte 4                      ; Audio_Base
+        pop     eax
+        mov     ah,0x5C
+        call    ESSREG_Mix_Write                ; 5Ch as it was
+        mov     ax,[ebp+Client_EBX]
+        mov     [ebp+Client_EAX],ax
+        mov     [ebp+Client_EDX],bx
+        clc
+.done:  ret
+.param: mov     ax,ESSREG_E_PARAM
+        jmp     ESSREG_Fail
+
 ; ESS's two looks at a DMA channel's count, function 0004 (5:14DB, ES1869.DRV's
 ; positions) and DirectSound's position (5:327C), each a 6-byte instruction
 ; in place of ESS's VxDCall: with DmaCountTwice, readings until two agree
@@ -7251,6 +7365,7 @@ ESSREG_Group4_Funcs:
         dd ESSREG_API_TakeDSP           ; 040D
         dd ESSREG_API_Midi              ; 040E
         dd ESSREG_API_Time              ; 040F
+        dd ESSREG_API_Stream            ; 0410
 ESSREG_FUNC_COUNT equ ($ - ESSREG_Group4_Funcs) / 4
 
 ; ESS's groups 0, 1 and 3 with the acquire functions wrapped

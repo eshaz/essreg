@@ -228,6 +228,48 @@ class FakeFM:
         return bool(self.emu[bank][0xB0 + channel] & 0x20)
 
 
+class S3DPort:
+    """The 3-D processor's output port as the chip shows it, for function
+    0410: with 5Ch bit 5 set 5Eh (or a copy) reads the output, a read of
+    5Ch (or a copy) starts a sample at L's low byte, and each read of 5Eh
+    moves one byte on, through L's and R's words. The words come from the
+    conversion current at each read, on the processor's clock of 22049.5
+    Hz, which 5Ch bit 7 shows as a square wave, low in the first half of a
+    period. sample(k) gives conversion k's (L, R) words; clock False stops
+    the clock, as no chip does."""
+
+    PERIOD = 1e6 / 22049.5
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.running = True
+        self.pos = 0
+        self.reads = []            # (conversion, byte position) of each read
+
+    def conversion(self):
+        return int(self.clock.us // self.PERIOD)
+
+    def bit7(self):
+        if not self.running:
+            return 0
+        return 0x80 if self.clock.us % self.PERIOD >= self.PERIOD / 2 else 0
+
+    @staticmethod
+    def sample(k):
+        return (k * 1000) & 0xFFFF, (0x8000 + k * 7) & 0xFFFF
+
+    def sync(self):
+        self.pos = 0
+
+    def read(self):
+        k = self.conversion()
+        word = self.sample(k)[self.pos >> 1 & 1]
+        v = word >> 8 * (self.pos & 1) & 0xFF
+        self.reads.append((k, self.pos & 3))
+        self.pos += 1
+        return v
+
+
 class FakeES1869:
     """Port-level model of the parts of the ES1869 the driver touches."""
 
@@ -254,6 +296,7 @@ class FakeES1869:
         self.fm_resets = 0
         self.sbpro_alias = False   # the Sound Blaster Pro's registers write
         self.log = []              # the chip's own (_sbpro)
+        self.s3d = None            # S3DPort: 5Ch and 5Eh as the chip has them
 
     # the chip's translation of the Sound Blaster Pro's volumes into its own
     # registers (DS p.53-54): 04h, 26h, 28h and 2Eh with bits 0 and 4
@@ -300,6 +343,12 @@ class FakeES1869:
                 v = seq[self.id_seq % 4]
                 self.id_seq += 1
                 return v
+            if self.s3d and self.index & 0x7E == 0x5C:
+                self.s3d.sync()
+                return self.mixer[0x5C] & 0x7F | self.s3d.bit7()
+            if (self.s3d and self.index & 0x7E == 0x5E
+                    and self.mixer[0x5C] & 0x20):
+                return self.s3d.read()
             return self.mixer[self.index]
         if off == 0x0C:
             return (0x80 if self.busy else 0) | (0x40 if self.out else 0)
@@ -334,6 +383,8 @@ class FakeES1869:
             self.id_seq = 0
         elif off == 5:
             self.mixer[self.index] = v
+            if self.s3d and self.index == 0x5C:
+                self.mixer[0x5C] = v & 0x7F    # bit 7 is the clock
             if self.sbpro_alias:
                 self._sbpro(self.index, v)
         elif off == 6:

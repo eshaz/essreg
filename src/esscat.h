@@ -107,7 +107,8 @@ enum ess_fmt {
   FMT_3D_LEVEL, // 54h, 56h: a limit level against the M, in dB
   FMT_3D_FALL,  // 58h bits 3:0: the limit's fall in dB a second
   FMT_3D_RISE,  // 58h bits 7:4: its rise, from both halves of 58h
-  FMT_3D_FIXED  // 5Ah: the limit's fixed level in dBFS
+  FMT_3D_FIXED, // 5Ah: the limit's fixed level in dBFS
+  FMT_3D_GAIN   // 5Eh: the effect's live gain, as 52h's boost in dB
 };
 
 // register, field and enum ids

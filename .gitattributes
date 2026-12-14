@@ -23,3 +23,8 @@
 *.dll binary
 *.DLL binary
 driver/es1869f/** binary
+*.HLP binary
+*.png binary
+*.desktop text eol=lf
+*.1 text eol=lf
+src/lnx/Makefile text eol=lf

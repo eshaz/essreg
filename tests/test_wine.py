@@ -64,10 +64,16 @@ Opt-in (slow, and needs 32-bit Wine, Xvfb and Open Watcom):
   mapper ESS's device back. The box of the patch banks goes in the SYSTEM
   folder and the banks in its ESFMBANK, and /restore takes the box out
 
+- ESS3DDD.DLL, ess3d's 32-bit helper: tests/host/ddcall.c opens
+  DirectDraw on a window as the panel does, at 16 and 24 bits a pixel,
+  blits a scope of four colors and reads them back from the screen, and
+  counts the tick's messages for a second (any Wine, 32-bit or WoW64)
+
 Win16 wants 8.3 path names, so the work directory is reached through a
 short symbolic link in /tmp.
 """
 
+import glob
 import io
 import os
 import re
@@ -1713,3 +1719,87 @@ class WineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def wineserver():
+    """wineserver, which some Wine packages keep off the PATH"""
+    for path in [shutil.which("wineserver")] + sorted(glob.glob(
+            "/usr/lib/*/wine/wineserver")) + ["/usr/lib/wine/wineserver"]:
+        if path and os.path.exists(path):
+            return path
+    return "wineserver"
+
+
+def helper_available():
+    return (os.environ.get("ESSREG_WINE") == "1" and shutil.which("wine")
+            and shutil.which("Xvfb") and
+            os.path.exists(os.path.join(OW2, "binl64", "wcc386")) and
+            os.path.exists(os.path.join(OW2, "lib386", "nt", "kernel32.lib")))
+
+
+@unittest.skipUnless(helper_available(), "set ESSREG_WINE=1 and OW2 (needs "
+                     "wine, Xvfb and Open Watcom's 32-bit libraries)")
+class HelperTest(unittest.TestCase):
+    """ESS3DDD.DLL under Wine, as a 32-bit program, so it runs on a WoW64
+    Wine too"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        work = cls.tmp.name
+        subprocess.run([os.path.join(ROOT, "tools", "ow2build.sh"), OW2,
+                        "ess3ddd.dll"], check=True, capture_output=True)
+        shutil.copy(os.path.join(ROOT, "out", "ow2", "ess3ddd.dll"),
+                    os.path.join(work, "ESS3DDD.DLL"))
+        h = os.path.join(OW2, "h")
+        env = dict(os.environ, WATCOM=OW2, INCLUDE=h + ":" +
+                   os.path.join(h, "nt"),
+                   PATH=os.path.join(OW2, "binl64") + ":" + os.environ["PATH"])
+        subprocess.run(["wcl386", "-bt=nt", "-l=nt", "-zq", "-wx",
+                        "-i=%s" % h, "-i=%s" % os.path.join(h, "nt"),
+                        "-fe=ddcall.exe",
+                        os.path.join(ROOT, "tests", "host", "ddcall.c")],
+                       cwd=work, env=env, check=True, capture_output=True)
+        cls.env = dict(os.environ, WINEDEBUG="-all",
+                       WINEPREFIX=os.path.join(work, "prefix"))
+        cls.env.pop("WINEARCH", None)
+        os.makedirs(cls.env["WINEPREFIX"])
+
+    @classmethod
+    def tearDownClass(cls):
+        subprocess.run([wineserver(), "-k"], env=cls.env)
+        cls.tmp.cleanup()
+
+    def ddcall(self, depth):
+        """ddcall's report on a virtual display of depth bits a pixel"""
+        xvfb = subprocess.Popen(["Xvfb", ":94", "-screen", "0",
+                                 "800x600x%d" % depth, "-nolisten", "tcp"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(1.5)
+            out = subprocess.run(["wine", "ddcall.exe"], cwd=self.tmp.name,
+                                 env=dict(self.env, DISPLAY=":94"),
+                                 timeout=300, capture_output=True)
+        finally:
+            subprocess.run([wineserver(), "-k"], env=self.env)
+            xvfb.kill()
+            xvfb.wait()
+        text = out.stdout.decode("latin-1").replace("\r", "")
+        return dict(line.split(" ", 1) for line in text.splitlines()
+                    if " " in line)
+
+    def test_scope_and_tick(self):
+        for depth in (16, 24):
+            r = self.ddcall(depth)
+            # Wine's DirectDraw may name a depth of its own: any RGB will do
+            self.assertRegex(r.get("open", ""), r"^00000000 depth (16|24|32)$",
+                             (depth, r))
+            self.assertEqual(r["colors"], "4")
+            self.assertEqual(r["blit"], "00000000")
+            # red, green, blue and black, as COLORREFs (0x00BBGGRR)
+            self.assertEqual(r["screen"], "0000ff 00ff00 ff0000 000000")
+            self.assertEqual(r["oversize"], "00000008")    # E3D_CLOSED
+            self.assertEqual(r["tick"], "0")
+            self.assertTrue(18 <= int(r["ticks"]) <= 27, r["ticks"])
+            self.assertEqual(r["closed"], "00000008")
