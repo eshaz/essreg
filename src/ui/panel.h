@@ -68,6 +68,7 @@
 #include "gfx.h"
 #include "graph.h"
 #include "layout.h"
+#include "s3dauto.h"
 #include "s3dstrm.h"
 #include "uievt.h"
 
@@ -78,6 +79,7 @@
 #define PANEL_PREFS 16  // TIPS changed: keep panel_tips()
 #define PANEL_MANUAL 32 // F1 again: open the manual at panel_topic()
 #define PANEL_STREAM 64 // STREAM changed: read the output, or stop
+#define PANEL_AUTO 128  // AUTO changed: read the output for it, or stop
 
 #define PANEL_HELP_MS 700 // how long the pointer rests before the help
 #define PANEL_DIRTY 6     // the rectangles it keeps to draw again
@@ -104,6 +106,10 @@ struct panel {
   struct s3ds out;           // the output's meters
   s16 seen[7];               // what the output's parts showed last
   u32 sim_t;                 // the simulated output's next sample
+  u8 auto_want;              // AUTO as the user left it
+  s16 target;                // TARGET, 0.1 dB of S over M
+  struct s3da au;            // the automatic control (s3dauto.h)
+  char auto_shown[16];       // what AUTO's readout showed last
 };
 
 // ESS's settings, 50h to 5Ah
@@ -135,6 +141,32 @@ int panel_feed(struct panel *p, const u8 *raw, unsigned n, unsigned dt);
 // one: a chord whose side the effect widens with LEVEL while it is on, as
 // panel_feed
 int panel_sim(struct panel *p, unsigned bursts);
+
+// AUTO and TARGET as the user left them; AUTO starts with the next
+// panel_auto_frame, once the chip's registers are known
+void panel_set_auto(struct panel *p, int on, s16 target);
+
+// 1 while AUTO is on, so that the back end reads the output for it, even
+// with STREAM off or the panel hidden; and TARGET, 0.1 dB
+int panel_auto(const struct panel *p);
+s16 panel_target(const struct panel *p);
+
+// a burst of the output for AUTO, as read (n samples, on the processor's
+// clock if paced), dt ms after the last, with the chip's registers 50h to
+// 5Ah as read back now and its gain counter (5Eh): PANEL_REGS with the
+// writes it wants in reg (panel_changed), PANEL_REDRAW when its readout
+// changed, or 0 while AUTO is off. A frame that starts AUTO measures
+// nothing: the chip has the start's writes only once the back end wrote
+// them, and the next frame reads them back.
+int panel_auto_frame(struct panel *p, const u8 *raw, unsigned n, int paced,
+                     unsigned dt, const u8 *chip, u8 counter);
+
+// AUTO's pooling for a panel that shows (a second) or is hidden (two)
+void panel_auto_hidden(struct panel *p, int hidden);
+
+// AUTO stopped as the program ends, the user's setting given back:
+// PANEL_REGS when there is something to write; AUTO stays wanted
+int panel_auto_stop(struct panel *p);
 
 // the manual's topic of the part whose help showed last: LAY_TOPIC_CTL plus
 // its control, or LAY_TOPIC_BLOCK plus the diagram's block
@@ -181,6 +213,9 @@ int panel_model(struct panel *p);
 // meets; 1, or 0 while no help shows
 int panel_help_box(const struct panel *p, s16 *x, s16 *y, s16 *w, s16 *h,
                    s16 *tx, s16 *ty);
+
+// slider i's largest value
+s16 panel_vmax(int i);
 
 // the value of control i's field, and setting it: PANEL_* as panel_event
 s16 panel_value(const struct panel *p, int i);

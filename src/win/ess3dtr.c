@@ -35,6 +35,13 @@
  * setting every few seconds, so it follows the Windows mixer, and the
  * panel reads the effect's live gain.
  *
+ * With AUTO on, the panel steers the level from the processor's output as
+ * long as the tray runs, shown or not (ess3dpw.c): its writes move the icon
+ * and the tooltip without a line in the log for each, a level from the
+ * command line reaches its ceiling through TRAY_AUTO, and the tray gives
+ * the user's setting back as it closes and as Windows ends, which sends
+ * WM_ENDSESSION but no WM_DESTROY.
+ *
  * Explorer may not be ready when the tray starts from the StartUp folder,
  * and on Windows 98 it restarts after a crash: an icon the shell refused
  * is added again every 2 s until it's there, and again when the new
@@ -310,9 +317,11 @@ static void icon_update(void) {
     tray_log("no timer left to add the icon again");
 }
 
-static int settle_err; // what the panel's changes returned, the worst
+static int settle_err;  // what the panel's changes returned, the worst
+static int settle_loud; // one of them was the user's, not AUTO's
 
-// the panel's changes stopped: the tooltip, and the log
+// the panel's changes stopped: the tooltip, and the log unless they were
+// all AUTO's
 static void settled(void) {
   char text[96];
 
@@ -321,14 +330,15 @@ static void settled(void) {
   state_text(text, sizeof(text));
   if (settle_err == ESS3D_MISMATCH)
     strncat(text, " (not what was written)", sizeof(text) - 1 - strlen(text));
-  tray_log(text);
-  settle_err = 0;
+  if (settle_loud || settle_err)
+    tray_log(text);
+  settle_err = settle_loud = 0;
 }
 
 // a change from the panel: the icon at once if it turns on or off, and the
 // tooltip and the log once the changes stop, so that a drag doesn't call
 // the shell or write the log at every step
-static void changed(int err) {
+static void changed(int err, int quiet) {
   cur_err = err < 0 ? err : 0;
   if (err < 0)
     read_setting();
@@ -337,15 +347,17 @@ static void changed(int err) {
   pw_set(&cur, cur_err);
   if (err < 0 || (err == ESS3D_MISMATCH && settle_err >= 0))
     settle_err = err;
+  if (!quiet)
+    settle_loud = 1;
   if (!SetTimer(tray, SETTLE_TIMER, SETTLE_MS, 0))
     settled();
 }
 
 // the panel wrote the chip: the icon, its tooltip and the log follow
-static void panel_wrote(int err, const struct ess3d_state *s) {
+static void panel_wrote(int err, const struct ess3d_state *s, int quiet) {
   if (err >= 0)
     cur = *s;
-  changed(err);
+  changed(err, quiet);
 }
 
 static void panel_hide(void) {
@@ -494,6 +506,16 @@ LRESULT CALLBACK __export tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     icon_update();
     pw_set(&cur, cur_err);
     return 0;
+  case TRAY_AUTO:
+    // a command's level, while AUTO steers: its ceiling
+    return (LRESULT)pw_auto_level((int)wp, (int)lp);
+  case WM_ENDSESSION:
+    // Windows ends without WM_DESTROY: AUTO gives the setting back now
+    if (wp) {
+      pw_end();
+      tray_log("Windows ends");
+    }
+    return 0;
   case WM_TIMER:
     if (wp == PANEL_TIMER) {
       panel_check();
@@ -533,6 +555,9 @@ LRESULT CALLBACK __export tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     DestroyWindow(w);
     return 0;
   case WM_DESTROY:
+    // AUTO gives the setting back while the icon can still follow it, and
+    // the panel's window, which goes after the icon, calls back no more
+    pw_end();
     KillTimer(w, POLL_TIMER);
     KillTimer(w, PANEL_TIMER);
     KillTimer(w, ADD_TIMER);
@@ -542,6 +567,7 @@ LRESULT CALLBACK __export tray_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
       settled();
     if (shown)
       notify(NIM_DELETE);
+    pw_changed = 0;
     if (panel)
       DestroyWindow(panel);
     panel = 0; // the message loop runs until WM_QUIT

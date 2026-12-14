@@ -72,28 +72,31 @@ struct state {
   const char *status;
   s8 part; // the diagram's block under the pointer, or -1
   u8 tips;
+  u8 au; // AUTO on, at a target of 0 dB, for 5 s of the simulated output
 };
 
 // clang-format off
 static const struct state states[] = {
   {"defaults", {0x0C, 0x3F, 0x8F, 0x95, 0x94, 0x80}, -1, 0, 0xFC, -1, 0,
-   "ES1869 at 220h, defaults", -1, 1},
+   "ES1869 at 220h, defaults", -1, 1, 0},
   {"monitor", {0x0E, 0x3F, 0x8F, 0x95, 0x94, 0x80}, -1, 0, 0xFC, L_MONITOR, 0,
-   "ES1869 at 220h, monitor", -1, 1},
+   "ES1869 at 220h, monitor", -1, 1, 0},
   {"limit", {0x0D, 0x3F, 0x8F, 0x95, 0x94, 0x80}, L_FALL_LEVEL, 1, 0xB3, -1,
-   0, "ES1869 at 220h, limit holding", -1, 1},
+   0, "ES1869 at 220h, limit holding", -1, 1, 0},
   {"idle", {0x0D, 0x3F, 0x8F, 0x95, 0x94, 0x80}, -1, 0, 0xFC, -1, 0,
-   "ES1869 at 220h, limit on", -1, 1},
+   "ES1869 at 220h, limit on", -1, 1, 0},
   {"off", {0x04, 0x3F, 0x8F, 0x95, 0x94, 0x80}, -1, 0, 0xFC, -1, 0,
-   "ES1869 at 220h, effect off", -1, 1},
+   "ES1869 at 220h, effect off", -1, 1, 0},
   {"focus", {0x0D, 0x30, 0x8F, 0x95, 0x94, 0x80}, -1, 0, 0xC0, L_LEVEL, 1,
-   "ES1869 at 220h", -1, 1},
+   "ES1869 at 220h", -1, 1, 0},
   {"slow", {0x0F, 0x20, 0x00, 0xFF, 0xFF, 0x00}, L_FALL_RATE, 1, -1,
-   L_FALL_RATE, 1, "", -1, 1},
+   L_FALL_RATE, 1, "", -1, 1, 0},
   {"block", {0x0D, 0x3F, 0x8F, 0x95, 0x94, 0x80}, L_FLOW, 1, 0xB3, -1, 0,
-   "ES1869 at 220h, the limit's help", WF_LIMIT, 1},
+   "ES1869 at 220h, the limit's help", WF_LIMIT, 1, 0},
   {"notips", {0x0E, 0x3F, 0x8F, 0x95, 0x94, 0x80}, L_FLOW, 0, 0xFC, -1, 0,
-   "ES1869 at 220h, no tips", WF_MONITOR, 0}};
+   "ES1869 at 220h, no tips", WF_MONITOR, 0, 0},
+  {"auto", {0x0C, 0x3F, 0x8F, 0x95, 0x94, 0x80}, -1, 0, -1, -1, 0,
+   "ES1869 at 220h, AUTO", -1, 1, 1}};
 // clang-format on
 
 #define STATES (int)(sizeof(states) / sizeof(states[0]))
@@ -113,8 +116,10 @@ static void setup(struct panel *p, const struct state *s) {
   strcpy(p->status, s->status);
   p->part = s->part;
   panel_set_tips(p, s->tips);
+  if (s->au)
+    panel_set_auto(p, 1, 0);
   // the output as a shot shows it, its phosphor lit
-  panel_sim(p, 12);
+  panel_sim(p, s->au ? 100 : 12);
 }
 
 // the panel in bands of rows, top-down into buf, or bottom-up through a
@@ -383,7 +388,7 @@ static int wheel_on(struct panel *p, int i, s16 delta) {
 // a slider's cap at v of vmax, its middle, as widget.c places it
 static s16 cap_mid(int i, s16 v) {
   const struct lay_ctl *c = &lay_ctls[i];
-  s16 vmax = (s16)((1 << c->bits) - 1), travel = (s16)(c->aw - 8);
+  s16 vmax = panel_vmax(i), travel = (s16)(c->aw - 8);
 
   return (s16)(c->ax + ((long)travel * v * 2 + vmax) / (2 * vmax) + 4);
 }
@@ -419,7 +424,7 @@ static void test_input(void) {
     c = &lay_ctls[i];
     if (c->kind != LK_SLIDER)
       continue;
-    vmax = (s16)((1 << c->bits) - 1);
+    vmax = panel_vmax(i);
     for (v = 0; v <= vmax; v++) {
       got = w_slider_value(c->ax, c->aw, cap_mid(i, (s16)v), vmax);
       CHECK_EQ(cap_mid(i, got), cap_mid(i, (s16)v));
@@ -686,9 +691,8 @@ static void test_arrows(void) {
         CHECK_EQ(want, i);
         CHECK_EQ(j, i);
         CHECK_EQ(panel_value(&p, i), keys[k] == UI_K_LEFT ? (v ? v - 1 : 0)
-                                     : v == (1 << lay_ctls[i].bits) - 1
-                                         ? v
-                                         : v + 1);
+                                     : v == panel_vmax(i) ? v
+                                                          : v + 1);
         continue;
       }
       if (j != want)
@@ -1113,6 +1117,122 @@ static void test_scope_clip(void) {
   CHECK_EQ(others, 0);
 }
 
+// AUTO on the simulated output: the switch sets the limit, the servo
+// brings the side to TARGET under LEVEL, which reads out its ceiling and
+// sets it, TARGET moves the limit's levels, a change from elsewhere is the
+// user's, and AUTO off gives the user's setting back
+static void test_auto(void) {
+  struct panel p;
+  int r;
+
+  panel_init(&p);
+  CHECK_EQ(panel_auto(&p), 0);
+  CHECK_EQ(panel_value(&p, L_AUTO), 0);
+  CHECK_EQ(panel_target(&p), 0);
+  CHECK_EQ(panel_value(&p, L_TARGET), 12);
+  CHECK_EQ(panel_sim(&p, 1) & PANEL_REGS, 0);
+  // on: without a chip it starts with the first frame of the output
+  r = click(&p, L_AUTO, 0);
+  CHECK(r & PANEL_AUTO);
+  CHECK(r & PANEL_PREFS);
+  CHECK_EQ(r & PANEL_REGS, 0);
+  CHECK_EQ(panel_auto(&p), 1);
+  panel_changed(&p);
+  CHECK(panel_sim(&p, 1) & PANEL_REGS);
+  CHECK_EQ(panel_changed(&p),
+           1 << S3DM_R50 | 1 << S3DM_R54 | 1 << S3DM_R56 | 1 << S3DM_R5A);
+  CHECK_EQ(p.reg[S3DM_R50], 0x0D);
+  CHECK_EQ(p.reg[S3DM_R54], 0x81);
+  CHECK_EQ(p.reg[S3DM_R56], 0x91);
+  CHECK_EQ(p.reg[S3DM_R58], 0x94);
+  CHECK_EQ(p.reg[S3DM_R5A], 0x00);
+  CHECK(!strcmp(p.auto_shown, "WAIT"));
+  // 5 s later the side is at the target, 52h under LEVEL's 3Fh
+  panel_sim(&p, 100);
+  CHECK(p.reg[S3DM_R52] < 0x3F);
+  CHECK(p.reg[S3DM_R52] > 0x20);
+  CHECK(p.au.err >= -10 && p.au.err <= 10);
+  CHECK(!strncmp(p.auto_shown, "HOLD ", 5));
+  CHECK_EQ(panel_value(&p, L_LEVEL), 0x3F);
+  // LEVEL under the servo's 52h: the ceiling, and 52h under it at once
+  r = panel_set_value(&p, L_LEVEL, 0x20);
+  CHECK(r & PANEL_REGS);
+  CHECK_EQ(p.reg[S3DM_R52], 0x20);
+  CHECK_EQ(panel_value(&p, L_LEVEL), 0x20);
+  panel_sim(&p, 40);
+  CHECK(p.reg[S3DM_R52] <= 0x20);
+  // TARGET at -6 dB: the limit's levels at -3 and -2 dB
+  r = panel_set_value(&p, L_TARGET, 6);
+  CHECK(r & PANEL_PREFS);
+  CHECK(r & PANEL_REGS);
+  CHECK_EQ(panel_target(&p), -60);
+  CHECK_EQ(p.reg[S3DM_R54], 0x41);
+  CHECK_EQ(p.reg[S3DM_R56], 0x48);
+  // 52h set elsewhere, a hotkey or the mixer: the new ceiling
+  p.reg[S3DM_R52] = 0x30;
+  panel_sim(&p, 1);
+  CHECK_EQ(p.au.ceiling, 0x30);
+  CHECK_EQ(panel_value(&p, L_LEVEL), 0x30);
+  // off: the user's setting back
+  r = click(&p, L_AUTO, 0);
+  CHECK(r & PANEL_AUTO);
+  CHECK(r & PANEL_REGS);
+  CHECK_EQ(panel_auto(&p), 0);
+  CHECK_EQ(p.reg[S3DM_R50], 0x0C);
+  CHECK_EQ(p.reg[S3DM_R52], 0x30);
+  CHECK_EQ(p.reg[S3DM_R54], 0x8F);
+  CHECK_EQ(p.reg[S3DM_R56], 0x95);
+  CHECK_EQ(p.reg[S3DM_R58], 0x94);
+  CHECK_EQ(p.reg[S3DM_R5A], 0x80);
+  CHECK_EQ(panel_sim(&p, 20) & PANEL_REGS, 0);
+  // with a chip, AUTO starts at the switch, and a stop gives it back
+  panel_init(&p);
+  p.chip = 1;
+  r = click(&p, L_AUTO, 0);
+  CHECK(r & PANEL_REGS);
+  CHECK_EQ(p.reg[S3DM_R50], 0x0D);
+  CHECK_EQ(p.reg[S3DM_R5A], 0x00);
+  CHECK(panel_auto_stop(&p) & PANEL_REGS);
+  CHECK_EQ(p.reg[S3DM_R50], 0x0C);
+  CHECK_EQ(p.reg[S3DM_R5A], 0x80);
+  CHECK_EQ(panel_auto(&p), 1);
+  // a chip that has the writes only once the back end wrote them, after
+  // the frame: AUTO keeps the limit it set, and gives the user's back
+  {
+    static u8 raw[4 * 256];
+    u8 chip[S3DM_REGS];
+    u32 t = 0;
+    int i;
+
+    panel_init(&p);
+    p.chip = 1;
+    panel_set_auto(&p, 1, 0);
+    memcpy(chip, p.reg, sizeof(chip));
+    for (i = 0; i < 60; i++) {
+      s3ds_sim(raw, 256, &t, 200);
+      panel_auto_frame(&p, raw, 256, 1, 50, chip,
+                       (u8)(4 * (chip[S3DM_R52] & 0x3F)));
+      panel_changed(&p);
+      memcpy(chip, p.reg, sizeof(chip));
+    }
+    CHECK_EQ(p.au.limit, 1);
+    CHECK_EQ(chip[S3DM_R5A], 0x00);
+    panel_auto_stop(&p);
+    CHECK_EQ(p.reg[S3DM_R50], 0x0C);
+    CHECK_EQ(p.reg[S3DM_R54], 0x8F);
+    CHECK_EQ(p.reg[S3DM_R5A], 0x80);
+  }
+  // the monitor on pauses it
+
+  panel_init(&p);
+  panel_set_auto(&p, 1, -30);
+  CHECK_EQ(panel_target(&p), -30);
+  p.reg[S3DM_R50] = 0x0E;
+  panel_sim(&p, 30);
+  CHECK(!strcmp(p.auto_shown, "PAUSED"));
+  CHECK_EQ(p.reg[S3DM_R52], 0x3F);
+}
+
 int main(int argc, char **argv) {
   int s;
 
@@ -1142,5 +1262,6 @@ int main(int argc, char **argv) {
   test_dirty();
   test_stream();
   test_scope_clip();
+  test_auto();
   return CHECK_DONE("t_s3dui");
 }

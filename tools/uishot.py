@@ -25,7 +25,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 SOURCES = ["ui/gfx.c", "ui/font.c", "ui/fontdat.c", "ui/artdat.c",
            "ui/theme.c", "ui/widget.c", "ui/graph.c", "ui/layout.c",
-           "ui/panel.c", "s3dmodel.c", "s3dsim.c", "esscat.c"]
+           "ui/panel.c", "s3dmodel.c", "s3dsim.c", "s3dstrm.c", "s3dauto.c",
+           "esscat.c"]
 
 
 def build(tmp):

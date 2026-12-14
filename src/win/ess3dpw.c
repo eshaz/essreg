@@ -54,9 +54,27 @@
  * GDI's copy 0.7 ms. Without the tick the frames come from a timer, every
  * PW_FAST_MS with function 0410 and every PW_STREAM_MS without.
  *
- * TIPS and STREAM are kept in ESS3D.INI in the Windows folder (Tips= and
- * Stream=, 1 or 0, in its [ess3d] section), read when the panel starts and
- * for a shot, and written when they change. DirectDraw= is only read.
+ * AUTO (src/s3dauto.h) steers 52h from the output. It takes the stream's
+ * frames while the panel shows with STREAM on, and otherwise a burst of
+ * FAST_N samples every PW_AUTO_MS from a timer of its own, hidden or not,
+ * so it runs as long as the tray does. Each frame first writes what the
+ * panel had waiting, then reads 50h to 5Ah and the gain counter back, so
+ * that a change from elsewhere (the Windows mixer, another program) is the
+ * user's, and writes AUTO's own changes at once, which the tray follows
+ * without a line in the log for each. It needs function 0410's paced
+ * bursts, and says NO PACE without them. Before its first write it keeps
+ * the user's setting in ESS3DA.RST, and again whenever that changes, or
+ * doesn't run; the next ess3d puts it back if the tray ended by force in
+ * the same Windows session (pw_put_back). It gives the setting back when
+ * it is switched off, as the tray closes and as Windows ends (pw_end). A
+ * level from the command line goes to its ceiling through the tray
+ * (pw_auto_level), so that a key moves LEVEL rather than AUTO's step.
+ *
+ * TIPS, STREAM, AUTO and TARGET are kept in ESS3D.INI in the Windows folder
+ * (Tips=, Stream= and Auto=, 1 or 0, and Target=, in tenths of a dB, in its
+ * [ess3d] section), read when the panel starts and for a shot, and written
+ * when they change. DirectDraw= is only read. A shot of a card shows AUTO
+ * off, since it never writes the chip.
  *
  * (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
  *
@@ -65,13 +83,19 @@
 
 #include <windows.h>
 
+#include <fcntl.h>
+#include <io.h>
 #include <mmsystem.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 #include "ess3d.h"
 #include "ess3dgx.h"
 #include "ess3dpw.h"
+#include "ess3dtr.h"
 #include "esshw.h"
 #include "layout.h"
 #include "panel.h"
@@ -87,15 +111,20 @@
 #define PW_FAST_MS 55    // the same with function 0410: every tick
 #define PW_FRAME (WM_USER + 0x40) // the helper's tick
 #define PW_FRAME_MS 40            // its frames: 25 a second
-#define STREAM_N 128              // samples a burst, 5 register reads each
-#define FAST_N 64      // samples a frame through function 0410, about 3 ms
-#define SHOT_BURSTS 12 // what a shot shows of the output
-#define BAND_ROWS 64   // rows of a band, LAY_W bytes each
+#define PW_AUTO 3
+#define PW_AUTO_MS 100      // AUTO's frames while the stream's don't run
+#define AUTO_LATE 4         // samples off the clock a paced burst may have
+#define AUTO_LOG_MS 10000   // AUTO's state in the log at least this often
+#define PW_RST "ESS3DA.RST" // the user's setting while AUTO changes the chip
+#define STREAM_N 128        // samples a burst, 5 register reads each
+#define FAST_N 64           // samples a frame through function 0410, about 3 ms
+#define SHOT_BURSTS 12      // what a shot shows of the output
+#define BAND_ROWS 64        // rows of a band, LAY_W bytes each
 #define BANDS ((LAY_H + BAND_ROWS - 1) / BAND_ROWS)
 #define PW_INI "ESS3D.INI" // the panel's settings, in the Windows folder
 #define PW_SECTION "ess3d"
 
-void (*pw_changed)(int err, const struct ess3d_state *s);
+void (*pw_changed)(int err, const struct ess3d_state *s, int quiet);
 void (*pw_hidden)(void);
 void (*pw_log)(const char *text);
 void (*pw_manual)(int topic);
@@ -127,6 +156,13 @@ static u8 raw[4 * STREAM_N]; // a burst of the output as read
 static DWORD stream_at;      // when the last one was
 static unsigned stream_logs; // the bursts whose time went to the log
 static int stream_err;       // the last burst's error, told once
+static DWORD auto_at;        // AUTO's last frame of its own
+static int auto_err;         // its last error, told once
+static int auto_marked;      // ESS3DA.RST holds auto_kept
+static u8 auto_kept[S3DM_REGS + 1]; // the user's registers, and 1 when AUTO
+                                    // keeps the limit's
+static char auto_said[16];          // the state the log gave last
+static DWORD auto_said_at;
 
 // the band's DIB header, with the panel's colors as RGB or as indexes
 static struct {
@@ -217,15 +253,129 @@ static int write_switches(int mask, int *err) {
   return 1;
 }
 
+// --- AUTO's marker ----------------------------------------------------------
+
+// Windows' start in time() seconds, to tell this session's marker from one
+// left before a restart, as the measurement's (ess3dms.c)
+static u32 boot_time(void) { return (u32)time(0) - GetTickCount() / 1000; }
+
+// the user's setting in ESS3DA.RST, before AUTO changes the chip and
+// whenever it changes: what s3da_stop gives back. 0, or -1 when it
+// couldn't be written. Nothing with /sim, whose chip ends with ess3d.
+static int auto_mark(void) {
+  const struct s3da *a = &pnl.au;
+  u8 kept[S3DM_REGS + 1];
+  char path[144], text[128];
+  int fd, n = -1, len, r;
+
+  if (winio_path == WIO_SIM)
+    return 0;
+  memcpy(kept, a->user, S3DM_REGS);
+  kept[S3DM_REGS] = a->limit;
+  if (auto_marked && !memcmp(kept, auto_kept, sizeof(kept)))
+    return 0;
+  sprintf(text, "boot=%lu\r\n52=%02X\r\n", (unsigned long)boot_time(),
+          a->user[S3DM_R52] & 0x3F);
+  if (a->limit) {
+    for (r = S3DM_R54; r <= S3DM_R5A; r++)
+      sprintf(text + strlen(text), "%02X=%02X\r\n", 0x50 + 2 * r, a->user[r]);
+    sprintf(text + strlen(text), "limit=%u\r\n", a->user[S3DM_R50] & 1);
+  }
+  len = (int)strlen(text);
+  ess3d_path(PW_RST, path, sizeof(path));
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, S_IREAD | S_IWRITE);
+  if (fd >= 0) {
+    n = write(fd, text, len);
+    _commit(fd); // at best: not every file system has it
+    if (close(fd))
+      n = -1;
+  }
+  if (n != len) {
+    remove(path);
+    auto_marked = 0;
+    return -1;
+  }
+  memcpy(auto_kept, kept, sizeof(kept));
+  auto_marked = 1;
+  return 0;
+}
+
+// the chip has the user's setting back
+static void auto_unmark(void) {
+  char path[144];
+
+  if (!auto_marked)
+    return;
+  ess3d_path(PW_RST, path, sizeof(path));
+  remove(path);
+  auto_marked = 0;
+}
+
+void pw_put_back(void) {
+  struct ess3d_cmd c;
+  struct ess3d_state s;
+  char path[144], line[64];
+  unsigned long boot = 0, now = boot_time();
+  unsigned reg, v;
+  FILE *f;
+  int err;
+
+  if (winio_path == WIO_SIM)
+    return;
+  ess3d_path(PW_RST, path, sizeof(path));
+  f = fopen(path, "r");
+  if (!f)
+    return;
+  // the file first, then the chip: no file I/O inside a winio bracket
+  memset(&c, 0, sizeof(c));
+  while (fgets(line, sizeof(line), f))
+    if (sscanf(line, "boot=%lu", &boot) == 1)
+      continue;
+    else if (sscanf(line, "limit=%u", &v) == 1)
+      add(&c, ESS3D_LIMIT, (int)(v & 1), 0, 0);
+    else if (sscanf(line, "%2x=%2x", &reg, &v) == 2 && reg == 0x52)
+      add(&c, ESS3D_LEVEL, (int)(v & 0x3F), 0, 0);
+    else if (sscanf(line, "%2x=%2x", &reg, &v) == 2 && reg >= 0x54 &&
+             reg <= 0x5A && !(reg & 1))
+      add(&c, ESS3D_REG, 0, (u8)reg, (u8)v);
+  fclose(f);
+  // a file from before a restart is stale: the driver set the chip again
+  if (boot + 5 < now || boot > now + 5)
+    c.nact = 0;
+  if (c.nact) {
+    err = winio_begin();
+    if (err < 0)
+      return; // try again the next time
+    err = ess3d_run(&c, &s);
+    winio_end();
+    if (err < 0)
+      return;
+    ess3d_log("ESS3D.LOG", "ess3d put back the 3-D setting that AUTO had "
+                           "changed when the tray ended");
+  }
+  remove(path);
+}
+
 // the registers the panel changed: a slider's alone, quickly, 50h's as
-// commands; the chip's answer goes to the panel and the tray
-static void write_changed(int mask) {
+// commands; the chip's answer goes to the panel and the tray, quiet for
+// AUTO's own writes. While AUTO changes the chip, ESS3DA.RST keeps the
+// user's setting first, or AUTO stops.
+static void write_changed(int mask, int quiet) {
   u8 reg[S3DM_REGS];
   DWORD t0 = timeGetTime();
   int err;
 
   if (!mask)
     return;
+  if (pnl.au.on && auto_mark() < 0) {
+    // no marker, no AUTO: the user's setting stays on the chip
+    panel_auto_stop(&pnl);
+    panel_set_auto(&pnl, 0, panel_target(&pnl));
+    mask |= panel_changed(&pnl);
+    pw_status("AUTO: can't write " PW_RST);
+    if (pw_log)
+      pw_log("panel: AUTO stopped, " PW_RST " couldn't be written");
+  }
   if (!(mask & 1 << S3DM_R50))
     err = write_quick(mask);
   else if (!write_switches(mask, &err))
@@ -237,9 +387,11 @@ static void write_changed(int mask) {
     regs_of(&st, reg);
     if (memcmp(reg, pnl.reg, sizeof(reg)))
       panel_set_regs(&pnl, reg);
+    if (!pnl.au.on)
+      auto_unmark();
   }
   if (pw_changed)
-    pw_changed(err, &st);
+    pw_changed(err, &st, quiet);
 }
 
 // the live gain, only where reading the mixer has no side effects
@@ -295,12 +447,15 @@ static int stream_burst(unsigned n) {
   return err < 0 ? err : v < 0 ? v : (int)n;
 }
 
-// the output dt ms after the last burst, from the chip or simulated: what
-// the panel answers; an error goes to the status strip, once
+static int auto_frame(int n, unsigned dt);
+
+// the output dt ms after the last burst, from the chip or simulated, and
+// AUTO's frame on it: what the panel answers; an error goes to the status
+// strip, once
 static int stream_read(unsigned dt) {
   DWORD t0 = timeGetTime();
   char b[96];
-  int n;
+  int n, r;
 
   if (winio_path == WIO_SIM)
     return panel_sim(&pnl, 1);
@@ -333,7 +488,10 @@ static int stream_read(unsigned dt) {
              s3ds_mmx() ? "MMX" : "no MMX");
     pw_log(b);
   }
-  return panel_feed(&pnl, raw, (unsigned)n, dt);
+  r = panel_feed(&pnl, raw, (unsigned)n, dt);
+  if (panel_auto(&pnl))
+    r |= auto_frame(n, dt);
+  return r;
 }
 
 // the helper, with DirectDraw for the scope and its tick, while the
@@ -379,6 +537,155 @@ static void stream_timer(void) {
     return;
   if (!SetTimer(pw, PW_STREAM, stream_fast() ? PW_FAST_MS : PW_STREAM_MS, 0))
     pw_status("No timer left: no stream");
+}
+
+// --- AUTO -------------------------------------------------------------------
+
+static void flush_regs(void);
+static void handle(int r);
+
+// two states with the same first word, as AUTO's readout gives them
+static int same_word(const char *a, const char *b) {
+  while (*a && *a != ' ' && *a == *b) {
+    a++;
+    b++;
+  }
+  return (!*a || *a == ' ') && (!*b || *b == ' ');
+}
+
+// AUTO's state in the log as its word changes, at most once a second, and
+// every AUTO_LOG_MS while it runs
+static void auto_log(void) {
+  const struct s3da *a = &pnl.au;
+  DWORD now = timeGetTime();
+  char b[128];
+
+  if (!pw_log || now - auto_said_at < 1000 ||
+      (same_word(auto_said, pnl.auto_shown) &&
+       now - auto_said_at < AUTO_LOG_MS))
+    return;
+  strcpy(auto_said, pnl.auto_shown);
+  auto_said_at = now;
+  _bprintf(b, sizeof(b),
+           "auto: %s, 52h %02Xh of %02Xh, out %d, in %d, mid %d (0.1 dB), "
+           "counter %u",
+           pnl.auto_shown, pnl.reg[S3DM_R52], a->ceiling, a->w_out, a->w_in,
+           a->m_db, a->counter);
+  pw_log(b);
+}
+
+// AUTO's frame, dt ms after its last: what the panel had waiting written
+// first, then 50h to 5Ah and the gain counter read back, a burst of the
+// output unless the stream's frame brought n samples, and AUTO's writes
+// at once; what the panel answers. An error goes to the status strip,
+// once.
+static int auto_frame(int n, unsigned dt) {
+  struct ess3d_state s;
+  u8 chip[S3DM_REGS];
+  char b[80];
+  int err, v = -1, paced = stream_fast(), r = 0;
+
+  flush_regs();
+  err = winio_can_poll() ? winio_begin() : -ESSHW_EINUSE;
+  if (err == 0) {
+    err = ess3d_read(&s);
+    if (err == 0)
+      v = esshw_mixer_read(0x5E);
+    winio_end();
+    if (err == 0 && v < 0)
+      err = v;
+  }
+  if (err == 0 && n <= 0 && paced) {
+    n = stream_burst(FAST_N);
+    if (n < 0)
+      err = n;
+  }
+  if (err < 0) {
+    if (err != auto_err) {
+      _bprintf(b, sizeof(b), "AUTO: %s", esshw_strerror(err));
+      pw_status(b);
+      auto_err = err;
+    }
+    return 0;
+  }
+  if (auto_err) {
+    auto_err = 0;
+    pw_status("");
+  }
+  // a change from elsewhere: the panel shows it, and AUTO takes it as the
+  // user's
+  regs_of(&s, chip);
+  if (memcmp(chip, pnl.reg, sizeof(chip))) {
+    st = s;
+    panel_set_regs(&pnl, chip);
+    model_due = 1;
+    r |= PANEL_REDRAW;
+  }
+  r |= panel_auto_frame(&pnl, raw, n > 0 ? (unsigned)n : 0,
+                        paced && late <= AUTO_LATE, dt, chip, (u8)v);
+  if (r & PANEL_REGS)
+    write_changed(panel_changed(&pnl), 1);
+  auto_log();
+  return r & ~PANEL_REGS;
+}
+
+static void auto_timer(void);
+
+// AUTO's frame of its own, from its timer, which ends once AUTO is off
+static int auto_tick(void) {
+  DWORD now = timeGetTime();
+  unsigned dt = (unsigned)(now - auto_at);
+
+  if (!panel_auto(&pnl)) {
+    auto_timer();
+    return 0;
+  }
+  auto_at = now;
+  if (winio_path == WIO_SIM)
+    return panel_sim(&pnl, 1);
+  return auto_frame(0, dt);
+}
+
+// AUTO's own frames, while it is on and the stream's frames don't run,
+// with its measures pooled longer for their fewer bursts
+static void auto_timer(void) {
+  int own;
+
+  if (!pw)
+    return;
+  own = panel_auto(&pnl) && !(IsWindowVisible(pw) && panel_stream(&pnl));
+  panel_auto_hidden(&pnl, own);
+  KillTimer(pw, PW_AUTO);
+  if (!own)
+    return;
+  auto_at = timeGetTime();
+  if (!SetTimer(pw, PW_AUTO, PW_AUTO_MS, 0)) {
+    pw_status("No timer left: no AUTO");
+    if (pw_log)
+      pw_log("panel: no timer left for AUTO");
+  }
+}
+
+void pw_end(void) {
+  if (!pw)
+    return;
+  KillTimer(pw, PW_AUTO);
+  flush_regs();
+  if (pnl.au.on) {
+    panel_auto_stop(&pnl);
+    write_changed(panel_changed(&pnl), 0);
+  }
+}
+
+int pw_auto_level(int set, int level) {
+  if (!pw || !panel_auto(&pnl) || !pnl.au.on)
+    return 0;
+  if (set) {
+    level = level < 0 ? 0 : level > 63 ? 63 : level;
+    handle(panel_set_value(&pnl, L_LEVEL, (s16)level));
+    flush_regs();
+  }
+  return 0x100 | pnl.au.ceiling;
 }
 
 // --- drawing ----------------------------------------------------------------
@@ -598,21 +905,33 @@ static void colors_make(void) {
 
 // --- settings ---------------------------------------------------------------
 
-// TIPS and STREAM as the user left them
+// TIPS, STREAM, AUTO and TARGET as the user left them; TARGET is signed,
+// which GetPrivateProfileInt doesn't read
 static void prefs_load(void) {
+  char t[8];
+
   panel_set_tips(&pnl, GetPrivateProfileInt(PW_SECTION, "Tips", 1, PW_INI));
   panel_set_stream(&pnl, GetPrivateProfileInt(PW_SECTION, "Stream", 1, PW_INI));
+  GetPrivateProfileString(PW_SECTION, "Target", "0", t, sizeof(t), PW_INI);
+  panel_set_auto(&pnl, GetPrivateProfileInt(PW_SECTION, "Auto", 0, PW_INI),
+                 (s16)atoi(t));
   use_dd = GetPrivateProfileInt(PW_SECTION, "DirectDraw", 0, PW_INI) != 0;
 }
 
 // and as they are now, flushed to the file at once
 static void prefs_save(void) {
+  char t[8];
+
+  _bprintf(t, sizeof(t), "%d", panel_target(&pnl));
   if (!WritePrivateProfileString(PW_SECTION, "Tips",
                                  panel_tips(&pnl) ? "1" : "0", PW_INI) ||
       !WritePrivateProfileString(PW_SECTION, "Stream",
-                                 panel_stream(&pnl) ? "1" : "0", PW_INI)) {
+                                 panel_stream(&pnl) ? "1" : "0", PW_INI) ||
+      !WritePrivateProfileString(PW_SECTION, "Auto",
+                                 panel_auto(&pnl) ? "1" : "0", PW_INI) ||
+      !WritePrivateProfileString(PW_SECTION, "Target", t, PW_INI)) {
     if (pw_log)
-      pw_log("could not keep TIPS and STREAM in " PW_INI);
+      pw_log("could not keep TIPS, STREAM, AUTO and TARGET in " PW_INI);
     return;
   }
   WritePrivateProfileString(0, 0, 0, PW_INI);
@@ -625,7 +944,7 @@ static void flush_regs(void) {
   if (!regs_due)
     return;
   regs_due = 0;
-  write_changed(panel_changed(&pnl));
+  write_changed(panel_changed(&pnl), 0);
 }
 
 static void handle(int r) {
@@ -637,6 +956,8 @@ static void handle(int r) {
     prefs_save();
   if (r & PANEL_STREAM)
     stream_timer();
+  if (r & (PANEL_STREAM | PANEL_AUTO))
+    auto_timer();
   if (r & PANEL_MODEL)
     model_due = 1;
   if (r & PANEL_REDRAW)
@@ -831,6 +1152,8 @@ LRESULT CALLBACK __export pw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 
       handle(stream_read((unsigned)(now - stream_at)));
       stream_at = now;
+    } else if (wp == PW_AUTO) {
+      handle(auto_tick());
     }
     return 0;
   case PW_FRAME: {
@@ -843,6 +1166,8 @@ LRESULT CALLBACK __export pw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_DESTROY:
+    // the user's setting back before the window goes
+    pw_end();
     KillTimer(w, PW_TIMER);
     KillTimer(w, PW_STREAM);
     gx_close();
@@ -875,8 +1200,11 @@ HWND pw_create(HINSTANCE inst, HWND owner) {
   prefs_load();
   pw = CreateWindow(PW_CLASS, "ES1869 3-D", WS_POPUP, 0, 0, LAY_W, LAY_H, owner,
                     0, inst, 0);
-  if (pw)
+  if (pw) {
     wheel_other = pw_wheel;
+    // AUTO as the user left it runs from the start, hidden
+    auto_timer();
+  }
   return pw;
 }
 
@@ -908,6 +1236,7 @@ void pw_show(int x, int y) {
   if (!SetTimer(pw, PW_TIMER, PW_MS, 0))
     pw_status("No timer left: no live gain");
   stream_timer();
+  auto_timer();
 }
 
 void pw_hide(void) {
@@ -949,6 +1278,7 @@ void pw_hide(void) {
   if (IsWindowVisible(pw))
     ShowWindow(pw, SW_HIDE);
   inside = 0;
+  auto_timer();
 }
 
 void pw_prepare(void) {
@@ -1000,6 +1330,9 @@ int pw_shot(const char *path, const struct ess3d_state *s, const char *status) {
   panel_init(&pnl);
   cached = 0;
   prefs_load();
+  // a shot never writes the chip: AUTO only on the simulated one
+  if (winio_path != WIO_SIM)
+    panel_set_auto(&pnl, 0, panel_target(&pnl));
   pw_set(s, 0);
   pw_status(status);
   live_read();

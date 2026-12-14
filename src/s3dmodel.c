@@ -59,6 +59,18 @@ void s3dm_curves(const u8 *reg, s16 gain8, s16 *ss8, s16 *ms8) {
   }
 }
 
+void s3dm_gains(const u8 *reg, s16 gain8, unsigned n, const u16 *hz,
+                u16 *g256) {
+  double ss, ms, p;
+  unsigned i;
+
+  for (i = 0; i < n; i++) {
+    s3dsim_curve(reg, hz[i], gain8 / 8.0, &ss, &ms);
+    p = floor(256.0 * pow(10.0, ss / 10) + 0.5);
+    g256[i] = (u16)(p > 65535 ? 65535 : p < 1 ? 1 : p);
+  }
+}
+
 // the response that carries the band-passed side: S>S, or M>S with the
 // monitor on
 #define BOOSTED(reg) ((reg)[0] & 2 ? 2 : 1)

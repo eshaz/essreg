@@ -39,7 +39,9 @@
  *
  * The commands run in order and the display shows the result. It's a
  * topmost popup that never takes the focus. When the key is pressed again
- * while it's up, the new ess3d hands it the new setting and exits.
+ * while it's up, the new ess3d hands it the new setting and exits. While a
+ * tray's AUTO steers the level, a level command sets AUTO's ceiling through
+ * the tray instead, from the ceiling, and the display shows the ceiling.
  *
  * A problem shows in the display too, and goes away by itself: a message
  * box would wait behind a full-screen game, and each press of the key
@@ -333,13 +335,43 @@ static int quit(HWND mine, const struct ess3d_cmd *c, const char *text,
   return code;
 }
 
+// the level commands of c while a running tray's AUTO steers the level:
+// taken out of c and applied to AUTO's ceiling, the new ceiling returned
+// for the tray; -1 when c has none or AUTO doesn't steer
+static int auto_ceiling(struct ess3d_cmd *c, HWND tray) {
+  DWORD v;
+  int i, k, level;
+
+  for (i = 0; i < c->nact; i++)
+    if (c->act[i].op == ESS3D_LEVEL || c->act[i].op == ESS3D_ADD)
+      break;
+  if (!tray || i == c->nact)
+    return -1;
+  v = (DWORD)SendMessage(tray, TRAY_AUTO, 0, 0);
+  if (!(v & 0x100))
+    return -1;
+  level = (int)(v & 0xFF);
+  // each step stops at 0 and 63, as ess3d_run's
+  for (i = k = 0; i < c->nact; i++) {
+    if (c->act[i].op == ESS3D_LEVEL)
+      level = c->act[i].arg;
+    else if (c->act[i].op == ESS3D_ADD)
+      level += c->act[i].arg;
+    else
+      c->act[k++] = c->act[i];
+    level = level < 0 ? 0 : level > 63 ? 63 : level;
+  }
+  c->nact = k;
+  return level;
+}
+
 int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show) {
   struct ess3d_cmd c;
   struct winio_opts io;
   struct ess3d_state s;
   char text[64], line[160];
   HWND tray, mine = 0;
-  int err;
+  int err, ceiling;
 
   (void)prev;
   (void)show;
@@ -359,6 +391,7 @@ int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show) {
   }
   if (!c.nact && c.exit)
     return 0;
+  ceiling = auto_ceiling(&c, tray);
   // a new tray takes its window now, before anything can yield to a
   // second "ess3d tray" started at the same time
   if (c.tray && !tray) {
@@ -375,9 +408,11 @@ int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show) {
   io.sim = c.sim;
   io.novxd = c.novxd;
   err = winio_init(&io);
-  // a measurement ended by force left the mixer changed
+  // a measurement or a tray's AUTO ended by force left the mixer changed
   if (err == 0)
     measure_put_back(c.sim);
+  if (err == 0 && !tray)
+    pw_put_back();
   // with "tray" alone this only reads, so a card that doesn't answer is
   // reported before the icon shows
   if (err == 0)
@@ -406,12 +441,17 @@ int PASCAL WinMain(HINSTANCE hinst, HINSTANCE prev, LPSTR cmdline, int show) {
     }
     return 0;
   }
+  if (ceiling >= 0) {
+    // AUTO's new ceiling, shown as the level
+    SendMessage(tray, TRAY_AUTO, 1, (LPARAM)ceiling);
+    s.level = (u8)ceiling;
+  }
   ess3d_text(&s, text, sizeof(text));
   if (err == ESS3D_MISMATCH) {
     sprintf(line, "The ES1869 did not keep the setting, it returns: %s", text);
     return quit(mine, &c, line, 1);
   }
-  if (c.log[0] && c.nact)
+  if (c.log[0] && (c.nact || ceiling >= 0))
     ess3d_log(c.log, text);
   // a new tray reads the setting when it starts
   if (c.nact && !mine)

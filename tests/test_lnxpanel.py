@@ -2,10 +2,11 @@
 #
 # Licensed under GPL Version 3.0
 """ess3d on Linux (src/lnx): it builds, its commands run on the simulated
-chip, its BMP of the panel has the pixels that the core draws in one
-piece (tests/host/lnxref.c), and in an X11 window under Xvfb the panel
-shows the same pixels, and a notch of the wheel over the LEVEL slider
-moves 52h one step and the panel with it.
+chip, --auto steers it and gives the setting back, its BMP of the panel
+has the pixels that the core draws in one piece (tests/host/lnxref.c),
+and in an X11 window under Xvfb the panel shows the same pixels, and a
+notch of the wheel over the LEVEL slider moves 52h one step and the panel
+with it.
 
 usage: python3 -m unittest tests.test_lnxpanel   (needs gcc and libasound;
 the window's part needs libX11, Xvfb, xdotool and xwd)
@@ -13,6 +14,7 @@ the window's part needs libX11, Xvfb, xdotool and xwd)
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -113,7 +115,8 @@ class LinuxPanelTest(unittest.TestCase):
              os.path.join(HERE, "host", "lnxref.c")] +
             [os.path.join(SRC, "ui", n) for n in UI] +
             [os.path.join(SRC, n) for n in ("s3dmodel.c", "s3dsim.c",
-                                            "s3dstrm.c", "esscat.c")] +
+                                            "s3dstrm.c", "s3dauto.c",
+                                            "esscat.c")] +
             ["-lm"],
             check=True)
 
@@ -159,6 +162,30 @@ class LinuxPanelTest(unittest.TestCase):
         r = self.run_exe("--sim", "--shot", path)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(read_bmp(path), self.ref_image())
+
+    def test_auto(self):
+        """--auto steers the simulated chip at the TARGET that ess3d.conf
+        keeps, says its state, and gives the setting back on SIGINT"""
+        conf = self.conf("auto")
+        with open(os.path.join(conf, "ess3d.conf"), "w") as f:
+            f.write("auto=0\ntarget=-30\n")
+        env = dict(os.environ, XDG_CONFIG_HOME=conf)
+        p = subprocess.Popen([self.exe, "--sim", "--auto"], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True)
+        time.sleep(4)
+        p.send_signal(signal.SIGINT)
+        out, err = p.communicate(timeout=10)
+        self.assertEqual(p.returncode, 0, err)
+        lines = out.splitlines()
+        self.assertTrue(lines[0].startswith("ess3d: AUTO at -3.0 dB"), out)
+        self.assertTrue(any(x.startswith("AUTO: WAIT") for x in lines), out)
+        self.assertTrue(any(x.startswith(("AUTO: STEER", "AUTO: HOLD"))
+                            for x in lines), out)
+        self.assertEqual(lines[-1], "ess3d: AUTO stopped, the setting given "
+                         "back")
+        # the simulated chip ends with ess3d: no marker is kept
+        self.assertFalse(os.path.exists(os.path.join(conf, "ess3d.auto")))
 
     @unittest.skipUnless(have("Xvfb", "xdotool", "xwd"),
                          "needs Xvfb, xdotool and xwd")
@@ -223,7 +250,7 @@ class LinuxPanelTest(unittest.TestCase):
             self.assertEqual(self.capture(win, env),
                              self.ref_image("3E", tips=False, stream=False))
             with open(os.path.join(conf, "ess3d.conf")) as f:
-                self.assertEqual(f.read(), "tips=0\nstream=0\n")
+                self.assertEqual(f.read(), "tips=0\nstream=0\nauto=0\ntarget=0\n")
             path = os.path.join(self.tmp, "notips.bmp")
             r = self.run_exe("--sim", "--shot", path, conf=conf)
             self.assertEqual(r.returncode, 0, r.stderr)

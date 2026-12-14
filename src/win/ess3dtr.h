@@ -20,6 +20,7 @@
 // messages to the tray's window
 #define TRAY_CHANGED (WM_USER + 21) // another program changed the setting
 #define TRAY_PANEL (WM_USER + 22)   // show the panel
+#define TRAY_AUTO (WM_USER + 23)    // AUTO's ceiling: pw_auto_level(wp, lp)
 
 // the window of a running tray icon, 0 if there's none
 HWND tray_window(void);

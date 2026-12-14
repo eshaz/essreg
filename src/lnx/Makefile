@@ -43,7 +43,7 @@ LIBS := -lasound -lm
 LNX := ess3dl.c lnxchip.c lnxpix.c fbdev.c
 UI := gfx.c font.c fontdat.c artdat.c theme.c widget.c graph.c layout.c \
 	panel.c
-CORE := s3dmodel.c s3dsim.c s3dstrm.c esscat.c essio.c esshw.c simhw.c \
+CORE := s3dmodel.c s3dsim.c s3dstrm.c s3dauto.c esscat.c essio.c esshw.c simhw.c \
 	ess3d.c
 
 ifeq ($(NO_X11),)

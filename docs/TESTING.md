@@ -128,11 +128,10 @@ The Python tests, in `tests/test_*.py`, cover the following:
 * `test_s3dfit` checks `tools/s3dfit.py`, the analysis of the 3-D effect's
   measurements on Linux ([S3DMEASURE.md](S3DMEASURE.md#the-armadas-card)),
   on takes from `tools/s3dvec.py`'s vectors through a model of the effect
-  and a recorder 244.7 ppm slow: the clocks, the sweeps, the monitor's
-  multitone and the tones, to 0.01 dB. Needs numpy.
+  and a slow recorder, to 0.01 dB. Needs numpy.
 * `test_lnxpanel` builds ess3d for Linux and checks that its panel, in a
-  file and in an X11 window under Xvfb, has the core's pixels, and that
-  *Tips* clicked off stays off in `ess3d.conf`. It skips without X11.
+  file and in an X11 window under Xvfb, has the core's pixels and keeps
+  *Tips* off in `ess3d.conf`. It skips without X11.
 * `test_s3dmmx` runs ess3d.exe's MMX kernels (`src/win/s3dmmx.asm`) in a
   16-bit emulator, and GCC's, against the C ones of `src/s3dstrm.c`, bit for
   bit. Needs nasm, gcc and unicorn.
@@ -154,9 +153,11 @@ ES1869 (`src/simhw.c`). They test:
 * the 3-D panel (`t_s3dui`): drawn whole and in bands, every pixel in the
   palette, nothing outside a clip, every text and help in place, the
   diagram, *Tips*, the keys, mouse and wheel, the live gain, each input's
-  registers, and STREAM, lit
+  registers, STREAM, lit, and AUTO
 * the output stream's meters (`t_s3dstrm`): dB, levels, VU, held peak,
   correlation, width, offsets, goniometer, C and MMX alike
+* AUTO (`t_s3dauto`) with `src/s3dsim.c`'s effect: start and stop, servo,
+  gate, silence, LEVEL, monitor, clip, TARGET and skew
 * ess3d's measurement of the 3-D effect (`t_s3dmeas`), against
   `src/s3dsim.c`'s effect, which follows one card's measurements: its
   boost's shape and phase, its 0.75 dB steps, the channels' imbalance, the
@@ -211,13 +212,10 @@ tools/wineshot.sh shot esfm.png
 tools/wineshot.sh stop
 ```
 
-It also shows ess3d's box, which a long `/t=` keeps up, and the tray's
-panel, which a second `ess3d tray` opens (`run`, on the same desktop):
+It also shows ess3d's tray panel, which a second `ess3d tray` opens (`run`,
+on the same desktop), or its box, which a long `/t=` keeps up:
 
 ```
-tools/wineshot.sh start out/ow2 ess3d.exe /sim /t=20000 on level 40
-tools/wineshot.sh shot ess3d.png
-tools/wineshot.sh stop
 tools/wineshot.sh start out/ow2 ess3d.exe /sim tray
 tools/wineshot.sh run ess3d.exe /sim tray
 tools/wineshot.sh shot panel.png
@@ -858,9 +856,10 @@ See [ESFM_OPL3.md](ESFM_OPL3.md). With the drivers installed by essinst:
 
 Run these steps with ESS's VxD, and again with the extended driver (E) if
 it's installed. First close ess3d's tray icon if it runs, with *Close tray
-icon* in its right-click menu or `ess3d exit`, then copy `build\ess3d.exe`
-and `build\ESS3D.HLP` to `C:\ESSREG`. While the icon runs, Windows starts
-every ess3d from the copy already loaded.
+icon* in its right-click menu or `ess3d exit`, then copy `ess3d.exe`,
+`ESS3D.HLP`, `ESS3DTK.DLL` and `ESS3DDD.DLL` from `build` to `C:\ESSREG`.
+While the icon runs, Windows starts every ess3d from the copy already
+loaded.
 
 1. Play music, and open essctl on the *3-D, mic, MONO, I2S* page. Then run
    these commands from Start > *Run*:
@@ -900,19 +899,16 @@ every ess3d from the copy already loaded.
 7. Start the tray icon with `C:\ESSREG\ESS3D.EXE tray` from Start > *Run*.
    * A cube appears next to the clock, its front green if 3-D is on and
      silver if it's off. Pointed at, its tooltip shows the setting.
-   * Click the icon: the 3-D panel opens above it at once: the diagram, the
-     power button with *Monitor* and *Defaults*, the *Freq* graph with its
-     readouts, *Level* and the *Limit* section with its *Limit* and *Time*
-     graphs and five sliders. A right click opens the icon's menu, whose
-     *Open panel* opens it too and *Help* the manual. Its `/log=` log times
-     the draw and each open.
+   * Click the icon: the panel opens above it at once, with the parts that
+     [ESS3D.md](ESS3D.md#the-3-d-panel) lists. A right click opens the
+     icon's menu, whose *Open panel* opens it too and *Help* the manual. Its
+     `/log=` log times the draw and each open.
    * Turn the effect on with the power button and drag *Level*. The icon
      turns green, the music follows the slider, and the readout counts in
      dB.
-   * Turn *Monitor* on with a stereo recording. The stereo of the recording
-     goes, and the side carries the effect's output alone; move *Level* and
-     the limit's sliders and hear what each does. Turn it off, and the
-     effect works on the recording's stereo again.
+   * Turn *Monitor* on with a stereo recording: the side carries the
+     effect's output alone, which *Level* and the limit's sliders change.
+     Off, the stereo comes back.
    * Turn *Limit* on with wide music. *Reduction* moves with the music, and
      the light is on while it holds the effect down. The icon turns yellow
      to red with it. Lower *Fall level* and *Rise level* together, and the
@@ -922,12 +918,11 @@ every ess3d from the copy already loaded.
      from end to end: it keeps up with the mouse, and the graphs follow.
    * Press an arrow key. A ring shows the focus, the arrows go along the
      rows as they look, Left and Right step a slider, and Space presses a
-     button. F1 or the mouse resting on a control shows what it does.
+     button.
    * Rest the pointer on each graph, on *Reduction* and on each block of the
-     diagram, which lights. The help says what the curves, the lit areas and
-     the bar mean, and a block's what it does and its measured values, as
-     [ESS3D.md](ESS3D.md#the-parts-of-the-panel) has it, each bubble whole
-     in the panel. F1 over a bubble opens the manual there.
+     diagram, which lights: the help is
+     [ESS3D.md](ESS3D.md#the-parts-of-the-panel)'s, each bubble whole in the
+     panel, and F1 over a bubble opens the manual there.
    * Untick *Tips*: no help comes by itself, F1 still shows it, and after
      `ess3d exit` and `ess3d tray` it stays unticked.
    * The panel closes when you click the desktop, click the icon again or
@@ -936,6 +931,12 @@ every ess3d from the copy already loaded.
      panel shows *bypass*. Change *3-D effect* in essctl, and the icon
      follows; with the extended driver the Windows mixer's changes show
      within 3 seconds.
+   * Switch *Auto* on with stereo music. It reads WAIT, then STEER or HOLD,
+     *Level* stays as its ceiling, and the graphs follow AUTO's level. Mono
+     brings GATE within 2 s and stereo the effect back, and *Target* moves
+     the width within seconds. Hidden, it goes on, `ess3d up` moves the
+     ceiling, and *Auto* off gives the setting back. After Ctrl+Alt+Del ends
+     it, the next `ess3d show` puts it back (`ESS3D.LOG`).
    * Click *Defaults*. The panel shows the effect on, *Monitor* off, *Level*
      at +16.8 dB, the limit off, M +4.3 and +3.9 dB, -36.3 dBFS, and 51.7
      and 5.17 dB a second.

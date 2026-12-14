@@ -279,13 +279,16 @@ static int lcd_parse(const char *s, struct lcdtext *t) {
                         (isnum(s[i + 1]) || s[i + 1] == '.')))
       break;
   if (i == len) {
-    // a word, in the cells
+    // a word, in the cells, or over the unit where they can't show it
     for (i = 0; i < len; i++)
       if (segs(s[i]) == 0xFF || i >= W_LCD_CELLS)
-        return 0;
+        break;
       else
         t->cell[t->n++] = s[i];
-    return 1;
+    if (i == len)
+      return 1;
+    t->n = 0;
+    return part(t->pre, s, len);
   }
   if (!part(t->pre, s, i))
     return 0;

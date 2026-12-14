@@ -32,19 +32,19 @@ struct es1869_reg {
 #define HWDEP_REGS 2 // hwdep 2, "ES1869 regs"
 
 // a burst of the 3-D processor's output, as ES1869.VXD's function 0410
-// gives it: the ABI proposed for the driver, which answers ENOTTY until it
-// has it
-struct es1869_stream {
+// gives it: the driver's ES1869_IOCTL_S3D_BURST, which a driver without it
+// answers with ENOTTY
+struct es1869_s3d_burst {
   uint64_t buf;   // a pointer to 4 * count bytes
-  uint16_t count; // ES1869_STREAM_MAX at most
-  uint8_t flags;  // ES1869_STREAM_PACED
+  uint16_t count; // ES1869_S3D_BURST_MAX at most
+  uint8_t flags;  // ES1869_S3D_BURST_PACED
   uint8_t pad;
   uint16_t late; // out: the samples read without their edge
   uint16_t pad2;
 };
-#define ES1869_STREAM_MAX 256
-#define ES1869_STREAM_PACED 0x01
-#define ES1869_IOCTL_STREAM _IOWR('H', 0x66, struct es1869_stream)
+#define ES1869_S3D_BURST_MAX 256
+#define ES1869_S3D_BURST_PACED 0x01
+#define ES1869_IOCTL_S3D_BURST _IOWR('H', 0x66, struct es1869_s3d_burst)
 
 // the 3-D controls
 enum {
@@ -147,15 +147,15 @@ void lnx_close(void) {
 int lnx_live(void) { return hw >= 0; }
 
 int lnx_stream(u8 *raw, unsigned n, int pace, unsigned *late) {
-  struct es1869_stream s;
+  struct es1869_s3d_burst s;
 
   if (hw < 0)
     return -ENODEV;
   memset(&s, 0, sizeof(s));
   s.buf = (uint64_t)(uintptr_t)raw;
   s.count = (uint16_t)n;
-  s.flags = pace ? ES1869_STREAM_PACED : 0;
-  if (ioctl(hw, ES1869_IOCTL_STREAM, &s) < 0)
+  s.flags = pace ? ES1869_S3D_BURST_PACED : 0;
+  if (ioctl(hw, ES1869_IOCTL_S3D_BURST, &s) < 0)
     return -errno;
   if (late)
     *late = s.late;

@@ -15,22 +15,23 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   the panel's graph, which `s3dmodel` turns into integers), `s3dstrm` (the
   processor's output read from 5Eh's port, as the panel's meters and
   goniometer, with its kernels in C, in MMX for ess3d.exe in
-  `src/win/s3dmmx.asm`, and in GCC's MMX intrinsics), `wavestat` (what
-  ES1869.DRV is doing, read from its data segment for essctl), `drvinst`
-  (essinst's checks of the drivers, and its staging through WININIT.INI),
-  `sb16t` (sb16test's checks of a Sound Blaster 16, which the tests also run
-  on the host), `essp` (essprobe's cases of the bare chip, also run on the
-  host), `tears` (the torn readings of a DMA count, for sb16test, essprobe
-  and esswchk), `wchk` (esswchk's measures and verdicts, also run on the
-  host), `midifile` (the standard MIDI files that esswchk plays to their
-  end), `sbtsound` (the tones and DTMF markers of the recorded runs),
-  `dosplat` (the DOS programs' clock, interrupt, report and crash-safe
-  files) and `piix4` (the Intel PIIX4's Type F DMA registers, read for the
-  machine lines of essprobe and sb16test, and changed by `essreg tf` and
-  essprobe's typef group only in the register that names the card's
-  channel). `src/essp0.asm` is essprobe's window on the 8237 under EMM386, a
-  port trap's handler, which `tools/build_essp0.py` turns into
-  `src/essp0.h`.
+  `src/win/s3dmmx.asm`, and in GCC's MMX intrinsics), `s3dauto` (AUTO, the
+  panel's automatic 3-D control on that output, the slow half of the
+  Spatializer's AutoSpace loop), `wavestat` (what ES1869.DRV is doing, read
+  from its data segment for essctl), `drvinst` (essinst's checks of the
+  drivers, and its staging through WININIT.INI), `sb16t` (sb16test's checks
+  of a Sound Blaster 16, which the tests also run on the host), `essp`
+  (essprobe's cases of the bare chip, also run on the host), `tears` (the
+  torn readings of a DMA count, for sb16test, essprobe and esswchk), `wchk`
+  (esswchk's measures and verdicts, also run on the host), `midifile` (the
+  standard MIDI files that esswchk plays to their end), `sbtsound` (the
+  tones and DTMF markers of the recorded runs), `dosplat` (the DOS programs'
+  clock, interrupt, report and crash-safe files) and `piix4` (the Intel
+  PIIX4's Type F DMA registers, read for the machine lines of essprobe and
+  sb16test, and changed by `essreg tf` and essprobe's typef group only in
+  the register that names the card's channel). `src/essp0.asm` is essprobe's
+  window on the 8237 under EMM386, a port trap's handler, which
+  `tools/build_essp0.py` turns into `src/essp0.h`.
 * `src/win/` holds `essctl.exe`, the 16-bit Windows control panel, and
   `ess3dw.c`, the Windows side of `ess3d.exe`, which sets the 3-D effect
   from the command line for keys. `ess3dtr.c` is ess3d's tray icon, whose
@@ -475,23 +476,43 @@ tools/wineshot.sh run ess3d.exe /sim tray
   `src/esscat.c`) still take, and the ALSA control keeps the driver's name,
   "3D Control - Mono Switch".
 * **The output stream** (`src/s3dstrm.c`, the panel's STREAM). A back end
-  reads it only while the panel shows and STREAM is on: 5Ch with bit 5 set
-  and bit 6 (the hold, which also freezes the limit's input) clear, then a
-  read of 5Ch and four of 5Eh a sample, and 5Ch put back after each burst:
-  in one call where the driver has one (ES1869.VXD's 0410, which paces each
-  sample on 5Ch bit 7, the processor's clock, and the ioctl proposed for
-  snd-es1869), else each register through the driver (winio's bracket in
-  Windows, only where `winio_can_poll()`, the hwdep in Linux), so that other
-  readers of 5Eh, the tray's included, find the gain counter. The port
-  latches nothing: a word comes from the conversion current as it is read,
-  so keep the reads of a sample together. The kernels' C versions say what
-  they give, and the MMX ones give it bit for bit: `tests/test_s3dmmx.py`
-  runs `src/win/s3dmmx.asm` in a 16-bit emulator and GCC's intrinsics
-  against the C, and `t_s3dstrm` the meters. A kernel's sums stay exact in
-  32 bits for `S3DS_MAX` samples, and the asm keeps BP, SI, DI, DS and the
-  32-bit registers' upper halves and ends with EMMS. The simulated output
-  (`panel_sim`) is the same in every build, so that a shot of `/sim` or
-  `--sim` matches the host's.
+  reads it only while the panel shows and STREAM is on, or AUTO runs: 5Ch
+  with bit 5 set and bit 6 (the hold, which also freezes the limit's input)
+  clear, then a read of 5Ch and four of 5Eh a sample, and 5Ch put back after
+  each burst: in one call where the driver has one (ES1869.VXD's 0410, which
+  paces each sample on 5Ch bit 7, the processor's clock, and snd-es1869's
+  `ES1869_IOCTL_S3D_BURST`, sent to celeronix-d0 as a patch), else each
+  register through the driver (winio's bracket in Windows, only where
+  `winio_can_poll()`, the hwdep in Linux, paced on 5Ch bit 7 by
+  `stream_burst` itself), so that other readers of 5Eh, the tray's included,
+  find the gain counter. The port latches nothing: a word comes from the
+  conversion current as it is read, so keep the reads of a sample together.
+  The kernels' C versions say what they give, and the MMX ones give it bit
+  for bit: `tests/test_s3dmmx.py` runs `src/win/s3dmmx.asm` in a 16-bit
+  emulator and GCC's intrinsics against the C, and `t_s3dstrm` the meters. A
+  kernel's sums stay exact in 32 bits for `S3DS_MAX` samples, and the asm
+  keeps BP, SI, DI, DS and the 32-bit registers' upper halves and ends with
+  EMMS. The simulated output (`panel_sim`) is the same in every build, so
+  that a shot of `/sim` or `--sim` matches the host's.
+* **AUTO** (`src/s3dauto.c`, the panel's AUTO and TARGET). It moves 52h
+  alone from frame to frame, sets 50h bit 0 and 54h to 5Ah only as it
+  starts, stops, follows TARGET or trims the limit's levels, and never
+  touches 50h's enable, reset or monitor bits. Its writes leave it as
+  `struct s3da_write`, and each frame takes the registers as read back from
+  the chip, so that a value it didn't write is the user's: a new 52h is the
+  new ceiling, a limit's register changed leaves the limit to the user. A
+  back end runs it while `panel_auto()`, the panel shown or not, writes what
+  the panel had waiting before it reads back, and writes AUTO's changes at
+  once (quietly in Windows: no log line for each). On a card it keeps the
+  user's setting in a marker before AUTO's first write (`ESS3DA.RST`,
+  `ess3d.auto`), or stops AUTO, deletes the marker once the setting is back,
+  puts the setting back at the next start, and gives it back at the close,
+  at Windows' end (WM_ENDSESSION) and on SIGTERM; a shot of a card never
+  runs it. Its servo divides by the model's slope and predicts the boost its
+  pools don't hold yet, both from `s3dm_gains`, the one floating-point call,
+  so that a `/sim` shot with AUTO matches the host's. `t_s3dauto` runs it in
+  a loop with `src/s3dsim.c`, and `t_s3dui` on the panel's simulated output,
+  which follows the model's boost.
 * **The 3-D panel** (`src/ui`). It has no floating point, no system call and
   no timer: it draws what `panel_dirty()` names in bands, with at most 64
   colors, each exact in RGB565, so that Windows' 8-bit DIB and the Linux
@@ -558,8 +579,8 @@ tools/wineshot.sh run ess3d.exe /sim tray
     what has to survive a crash (logs, esfmrec's WAV header), and check
     `close` and the number of bytes written, for a full disk.
   * A program that leaves the chip changed while it runs first writes what
-    to put back (esfmrec's `ESFMREC.RST`), and deletes that file once the
-    chip is back.
+    to put back (esfmrec's `ESFMREC.RST`, ess3d's `ESS3DA.RST`), and deletes
+    that file once the chip is back.
   * Waits and long jobs let Windows run, with a timer or `Yield` between
     steps, and never a busy loop that holds the Win16Mutex. A nested message
     loop puts WM_QUIT back with `PostQuitMessage`.

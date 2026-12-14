@@ -35,14 +35,27 @@ void pw_set(const struct ess3d_state *s, int err);
 // a message in the status strip, "" for the panel's own text
 void pw_status(const char *text);
 
+// the 3-D setting that AUTO changed when a tray ended by force, which
+// ESS3DA.RST keeps, put back on the chip unless Windows restarted since;
+// after winio_init, and only while no tray runs
+void pw_put_back(void);
+
+// AUTO stopped and the user's setting back on the chip, as Windows ends
+void pw_end(void);
+
+// AUTO's ceiling, LEVEL while it steers, set to level (0 to 63) if set:
+// 100h | the ceiling while AUTO steers, else 0 (TRAY_AUTO's answer)
+int pw_auto_level(int set, int level);
+
 // the panel with the setting s, the live gain where it can be read and
 // status in its strip ("" for its own), drawn to an 8-bit BMP file: 0, or
 // -1 when the file couldn't be written
 int pw_shot(const char *path, const struct ess3d_state *s, const char *status);
 
 // called after the panel wrote the chip, with what ess3d_run returned and
-// the setting the chip returned
-extern void (*pw_changed)(int err, const struct ess3d_state *s);
+// the setting the chip returned; quiet for AUTO's own writes, which need
+// no line in the log
+extern void (*pw_changed)(int err, const struct ess3d_state *s, int quiet);
 
 // called when the panel hides itself, from Esc
 extern void (*pw_hidden)(void);

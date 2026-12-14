@@ -5,6 +5,7 @@
  * Usage:
  *   `ess3d [--x11 | --fb] [--scale N] [--card NAME] [--sim]`
  *   `ess3d [--card NAME] [--sim] --shot FILE.bmp`
+ *   `ess3d [--card NAME] [--sim] --auto`
  *   `ess3d [--card NAME] [--sim] COMMAND...`
  *
  * Notes:
@@ -23,17 +24,35 @@
  *
  * While the panel shows and STREAM is on, a burst of STREAM_N samples of the
  * processor's output is read every STREAM_MS, 25 frames a second for the
- * scope (src/s3dstrm.h): 5Ch bit 5 set, then a read of 5Ch and four of 5Eh
- * a sample, about 27 us a sample through the hwdep, and 5Ch put back. On
- * X11 the frames reach the server through shared memory where it has
- * MIT-SHM (xwin.h). Writing 5Ch takes the hwdep's
- * write, so the driver's regs_write and root, as for a register without a
- * control; without them the status strip says so and the chip is left
- * alone.
+ * scope (src/s3dstrm.h), each sample right after a rising edge of the
+ * processor's clock (5Ch bit 7): in one call of the driver where it has its
+ * burst ioctl (lnx_stream), else through the hwdep, 5Ch bit 5 set, then
+ * reads of 5Ch until the edge and four of 5Eh, a sample a period of the
+ * clock (45 us), and 5Ch put back. On X11 the frames reach the server
+ * through shared memory where it has MIT-SHM (xwin.h). Writing 5Ch takes
+ * the hwdep's write, so the driver's regs_write and root, as for a register
+ * without a control; without them the status strip says so and the chip is
+ * left alone.
  *
- * TIPS and STREAM are kept in $XDG_CONFIG_HOME/ess3d.conf, or
- * ~/.config/ess3d.conf, as tips=1 or 0 and stream=1 or 0, read as the panel
- * starts and for a shot, and written through ess3d.conf.new when they change.
+ * AUTO (src/s3dauto.h) steers 52h from the output as long as the panel
+ * runs, shown or not: on the stream's frames while it shows with STREAM on,
+ * else on a burst of AUTO_N samples every AUTO_MS. Each frame reads 50h to
+ * 5Ah and the gain counter back after the writes the panel had waiting, so
+ * that a change from elsewhere (alsamixer, ess3d's commands) is the
+ * user's, and writes AUTO's own changes at once. A burst with more than
+ * AUTO_LATE samples off the clock is not paced, which AUTO leaves alone.
+ * Before its first write AUTO keeps the user's setting in ess3d.auto beside
+ * ess3d.conf, with the kernel's boot id and the limit's registers as AUTO
+ * set them; the next panel puts the setting back if the chip still has
+ * AUTO's limit, or it is the same boot. The panel gives the setting back
+ * as it ends, also on SIGINT, SIGTERM and SIGHUP. --auto runs AUTO alone,
+ * without the panel, at the TARGET that ess3d.conf keeps, and prints its
+ * state on stdout as its word changes and every AUTO_SAY_MS.
+ *
+ * TIPS, STREAM, AUTO and TARGET are kept in $XDG_CONFIG_HOME/ess3d.conf, or
+ * ~/.config/ess3d.conf, as tips=, stream= and auto=, 1 or 0, and target=, in
+ * tenths of a dB, read as the panel starts and for a shot, and written
+ * through ess3d.conf.new when they change. A shot of a card shows AUTO off.
  *
  * --sim keeps the registers in a simulated ES1869 (src/simhw.c), set as
  * ESS's driver sets them, with 5Eh at 4 times 52h while the effect is on,
@@ -53,6 +72,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "ess3d.h"
 #include "esshw.h"
@@ -66,17 +86,29 @@
 #include "xwin.h"
 #endif
 
-#define LIVE_MS 100  // 5Eh read and the panel's clock while it shows
-#define BAND 64      // rows a band, as a display's back end draws
-#define STREAM_MS 40 // a burst of the output read while it shows
-#define STREAM_N 64  // samples a burst, 5 register reads each
+#define LIVE_MS 100   // 5Eh read and the panel's clock while it shows
+#define BAND 64       // rows a band, as a display's back end draws
+#define STREAM_MS 40  // a burst of the output read while it shows
+#define STREAM_N 64   // samples a burst, 5 register reads each at least
+#define AUTO_MS 100   // AUTO's frames while the stream's don't run
+#define AUTO_N 64     // and their samples
+#define AUTO_LATE 8   // samples off the clock a paced burst may have
+#define EDGE_READS 32 // reads of 5Ch that wait for an edge, at most
+#define EDGE_NS 68000 // a sample later than 1.5 periods after the last is late
+#define AUTO_SAY_MS 5000 // --auto's state at least this often
 
 static const u8 addr[S3DM_REGS] = {0x50, 0x52, 0x54, 0x56, 0x58, 0x5A};
 static u8 frame[LAY_W * LAY_H];
 static volatile sig_atomic_t stop;
 static int sim;
 static u8 raw[4 * STREAM_N];
-static int stream_err; // the last burst's error, told once
+static int stream_err;      // the last burst's error, told once
+static unsigned burst_late; // the last burst's samples off the clock
+static int auto_err;        // AUTO's last error, told once
+static int auto_marked;     // ess3d.auto holds auto_kept
+static char own_text[64];   // the status strip's text without a problem
+static u8 auto_kept[2 * S3DM_REGS + 1]; // the user's registers, AUTO's, and
+                                        // 1 when AUTO keeps the limit's
 
 static void on_signal(int sig) {
   (void)sig;
@@ -158,9 +190,11 @@ static int conf_path(char *b, size_t size, const char *suffix) {
   return n > 0 && (size_t)n < size ? 0 : -1;
 }
 
-// TIPS and STREAM as the user left them: on unless the file says 0
+// TIPS and STREAM as the user left them, on unless the file says 0, and
+// AUTO and TARGET, off and 0 dB unless it says otherwise
 static void prefs_load(struct panel *p) {
   char path[512], line[64];
+  int on = 0, target = 0;
   FILE *f;
 
   if (conf_path(path, sizeof(path), "") < 0 || !(f = fopen(path, "r")))
@@ -170,8 +204,13 @@ static void prefs_load(struct panel *p) {
       panel_set_tips(p, line[5] != '0');
     if (!strncmp(line, "stream=", 7))
       panel_set_stream(p, line[7] != '0');
+    if (!strncmp(line, "auto=", 5))
+      on = line[5] != '0';
+    if (!strncmp(line, "target=", 7))
+      target = atoi(line + 7);
   }
   fclose(f);
+  panel_set_auto(p, on, (s16)target);
 }
 
 // and as it is now, written whole beside it and renamed over it
@@ -192,15 +231,143 @@ static void prefs_save(const struct panel *p) {
     fprintf(stderr, "ess3d: %s: %s\n", tmp, strerror(errno));
     return;
   }
-  ok = fprintf(f, "tips=%d\nstream=%d\n", panel_tips(p), panel_stream(p)) > 0;
+  ok = fprintf(f, "tips=%d\nstream=%d\nauto=%d\ntarget=%d\n", panel_tips(p),
+               panel_stream(p), panel_auto(p), panel_target(p)) > 0;
   ok = fclose(f) == 0 && ok;
   if (!ok || rename(tmp, path) < 0) {
-    fprintf(stderr, "ess3d: could not keep TIPS and STREAM in %s\n", path);
+    fprintf(stderr, "ess3d: could not keep the panel's settings in %s\n", path);
     remove(tmp);
   }
 }
 
-// the panel with the chip's registers, its live gain and the status
+// --- AUTO's marker ----------------------------------------------------------
+
+// the kernel's boot id, "" without one
+static void boot_id(char *b, size_t size) {
+  FILE *f = fopen("/proc/sys/kernel/random/boot_id", "r");
+
+  b[0] = 0;
+  if (!f)
+    return;
+  if (!fgets(b, (int)size, f))
+    b[0] = 0;
+  fclose(f);
+  b[strcspn(b, "\n")] = 0;
+}
+
+// the user's setting in ess3d.auto before AUTO changes the chip, and
+// whenever it or AUTO's limit changes: what s3da_stop gives back, the boot,
+// and the limit as AUTO set it. 0, or -1 when it couldn't be written.
+// Nothing with --sim, whose chip ends with ess3d.
+static int auto_mark(const struct panel *p) {
+  const struct s3da *a = &p->au;
+  u8 kept[sizeof(auto_kept)];
+  char path[512], tmp[520], boot[64];
+  FILE *f;
+  int r, ok;
+
+  if (sim)
+    return 0;
+  memcpy(kept, a->user, S3DM_REGS);
+  memcpy(kept + S3DM_REGS, a->expect, S3DM_REGS);
+  kept[S3DM_REGS + S3DM_R52] = 0; // AUTO's 52h moves: not kept
+  kept[2 * S3DM_REGS] = a->limit;
+  if (auto_marked && !memcmp(kept, auto_kept, sizeof(kept)))
+    return 0;
+  if (conf_path(path, sizeof(path), "") < 0)
+    return -1;
+  strcpy(strrchr(path, '/') + 1, "ess3d.auto");
+  snprintf(tmp, sizeof(tmp), "%s.new", path);
+  *strrchr(tmp, '/') = 0;
+  mkdir(tmp, 0700);
+  snprintf(tmp, sizeof(tmp), "%s.new", path);
+  f = fopen(tmp, "w");
+  if (!f)
+    return -1;
+  boot_id(boot, sizeof(boot));
+  ok = fprintf(f, "boot=%s\n52=%02X\n", boot, a->user[S3DM_R52] & 0x3F) > 0;
+  if (a->limit) {
+    for (r = S3DM_R54; r <= S3DM_R5A; r++)
+      ok = fprintf(f, "%02X=%02X\nauto%02X=%02X\n", addr[r], a->user[r],
+                   addr[r], a->expect[r]) > 0 &&
+           ok;
+    ok = fprintf(f, "limit=%u\n", a->user[S3DM_R50] & 1) > 0 && ok;
+  }
+  ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
+  ok = fclose(f) == 0 && ok;
+  if (!ok || rename(tmp, path) < 0) {
+    remove(tmp);
+    return -1;
+  }
+  memcpy(auto_kept, kept, sizeof(kept));
+  auto_marked = 1;
+  return 0;
+}
+
+// the chip has the user's setting back
+static void auto_unmark(void) {
+  char path[512];
+
+  if (!auto_marked || conf_path(path, sizeof(path), "") < 0)
+    return;
+  strcpy(strrchr(path, '/') + 1, "ess3d.auto");
+  remove(path);
+  auto_marked = 0;
+}
+
+// the setting that AUTO left on the chip when a panel ended by force, put
+// back if the chip still has AUTO's limit or this is the same boot
+static void auto_put_back(void) {
+  char path[512], line[96], boot[64], now[64];
+  unsigned r, v, lim = 2, n = 0, kept = 0, same = 0;
+  u8 regs[8], vals[8];
+  int i, cur;
+  FILE *f;
+
+  if (sim || conf_path(path, sizeof(path), "") < 0)
+    return;
+  strcpy(strrchr(path, '/') + 1, "ess3d.auto");
+  f = fopen(path, "r");
+  if (!f)
+    return;
+  boot[0] = 0;
+  boot_id(now, sizeof(now));
+  while (fgets(line, sizeof(line), f)) {
+    if (!strncmp(line, "boot=", 5)) {
+      snprintf(boot, sizeof(boot), "%.40s", line + 5);
+      boot[strcspn(boot, "\n")] = 0;
+    } else if (sscanf(line, "limit=%u", &v) == 1) {
+      lim = v & 1;
+    } else if (sscanf(line, "auto%2x=%2x", &r, &v) == 2) {
+      cur = lnx_read((u8)r);
+      kept++;
+      same += cur == (int)v;
+    } else if (sscanf(line, "%2x=%2x", &r, &v) == 2 && n < 8 &&
+               (r == 0x52 || (r >= 0x54 && r <= 0x5A && !(r & 1)))) {
+      regs[n] = (u8)r;
+      vals[n++] = (u8)v;
+    }
+  }
+  fclose(f);
+  if ((boot[0] && !strcmp(boot, now)) || (kept && same == kept)) {
+    for (i = 0; i < (int)n; i++) {
+      cur = lnx_read(regs[i]);
+      // 52h's other bits as they are
+      if (regs[i] == 0x52 && cur >= 0)
+        vals[i] = (u8)((cur & 0xC0) | (vals[i] & 0x3F));
+      reg_write(regs[i], vals[i]);
+    }
+    cur = lnx_read(0x50);
+    if (lim < 2 && cur >= 0)
+      reg_write(0x50, (u8)((cur & ~1) | lim));
+    fprintf(stderr, "ess3d: the 3-D setting that AUTO had changed is put "
+                    "back\n");
+  }
+  remove(path);
+}
+
+// the panel with the chip's registers, its live gain and the status, after
+// what an AUTO ended by force left on the chip is put back
 static void panel_start(struct panel *p, const char *card) {
   u8 reg[S3DM_REGS];
   char text[64];
@@ -208,6 +375,7 @@ static void panel_start(struct panel *p, const char *card) {
 
   panel_init(p);
   prefs_load(p);
+  auto_put_back();
   p->chip = 1;
   if (read_regs(reg) == 0)
     panel_set_regs(p, reg);
@@ -220,20 +388,32 @@ static void panel_start(struct panel *p, const char *card) {
     snprintf(text, sizeof(text), "ES1869 at hw:%.30s%s", card,
              lnx_live() ? "" : ", no live gain");
   status(p, text);
+  snprintf(own_text, sizeof(own_text), "%s", text);
 }
 
-// a burst of n samples of the processor's output: through the driver's
-// stream call (lnx_stream), each sample on an edge of the processor's
-// clock, where the driver has it; else 5Ch bit 5 set (bit 6, the hold,
-// clear), a read of 5Ch to start each sample's cycle and four of 5Eh, and
-// 5Ch put back, which takes regs_write and root; n, or -errno
+static long long now_ns(void) {
+  struct timespec ts;
+
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+// a burst of n samples of the processor's output, each right after a
+// rising edge of its clock (5Ch bit 7): through the driver's burst ioctl
+// (lnx_stream) where it has it; else 5Ch bit 5 set (bit 6, the hold,
+// clear), reads of 5Ch until the edge, the last of which starts the
+// sample's cycle, four of 5Eh, and 5Ch put back, which takes regs_write
+// and root. burst_late gets the samples read without their edge, or more
+// than 1.5 periods after the last; n, or -errno
 static int stream_burst(u8 *r, unsigned n) {
   static int no_ioctl; // the driver answered ENOTTY: register reads alone
   int old, v = 0, err;
   unsigned i, k;
+  long long t, last = 0;
 
+  burst_late = 0;
   if (!no_ioctl) {
-    v = lnx_stream(r, n, 1, 0);
+    v = lnx_stream(r, n, 1, &burst_late);
     if (v != -ENOTTY && v != -EINVAL)
       return v;
     no_ioctl = 1;
@@ -246,7 +426,15 @@ static int stream_burst(u8 *r, unsigned n) {
   if (err < 0)
     return err;
   for (i = 0; i < n && v >= 0; i++) {
-    v = lnx_read(0x5C);
+    // the clock low, then high
+    for (k = 0; k < EDGE_READS && (v = lnx_read(0x5C)) >= 0 && (v & 0x80); k++)
+      ;
+    for (; k < EDGE_READS && (v = lnx_read(0x5C)) >= 0 && !(v & 0x80); k++)
+      ;
+    t = now_ns();
+    if (k >= EDGE_READS || (i && t - last > EDGE_NS))
+      burst_late++;
+    last = t;
     for (k = 0; k < 4 && v >= 0; k++) {
       v = lnx_read(0x5E);
       r[4 * i + k] = (u8)v;
@@ -258,9 +446,11 @@ static int stream_burst(u8 *r, unsigned n) {
 
 // the output dt ms after the last burst, from the chip or simulated; an
 // error goes to the status strip, once
+static int auto_frame(struct panel *p, int n, unsigned dt);
+
 static int stream_read(struct panel *p, unsigned dt) {
   char text[64];
-  int n;
+  int n, r;
 
   if (sim)
     return panel_sim(p, 1);
@@ -275,7 +465,10 @@ static int stream_read(struct panel *p, unsigned dt) {
     return 0;
   }
   stream_err = 0;
-  return panel_feed(p, raw, (unsigned)n, dt);
+  r = panel_feed(p, raw, (unsigned)n, dt);
+  if (panel_auto(p))
+    r |= auto_frame(p, n, dt);
+  return r;
 }
 
 // the panel's pixels in a band of rows through the clip x, y, w, h
@@ -328,6 +521,9 @@ static int shot(const char *card, const char *file) {
   int y, err;
 
   panel_start(&p, card);
+  // a shot never writes the chip: AUTO only on the simulated one
+  if (!sim)
+    panel_set_auto(&p, 0, panel_target(&p));
   // the output as it shows after a while
   for (y = 0; y < LNX_SHOT_BURSTS && panel_stream(&p); y++) {
     if (!sim) {
@@ -410,12 +606,22 @@ static void display_put(struct display *d, int x, int y, int w, int h) {
   fbdev_put(d->fb, frame, LAY_W, x, y, w, h);
 }
 
-// the registers the panel set, written at once
+// the registers the panel set, written at once; while AUTO changes the
+// chip, ess3d.auto keeps the user's setting first, or AUTO stops
 static void write_changed(struct panel *p) {
   u8 reg[S3DM_REGS];
   char text[64];
-  int m = panel_changed(p), i, err;
+  int m = panel_changed(p), i, err, bad = 0;
 
+  if (!m)
+    return;
+  if (p->au.on && auto_mark(p) < 0) {
+    // no marker, no AUTO: the user's setting stays on the chip
+    panel_auto_stop(p);
+    panel_set_auto(p, 0, panel_target(p));
+    m |= panel_changed(p);
+    status(p, "AUTO: can't write ess3d.auto");
+  }
   for (i = 0; i < S3DM_REGS; i++) {
     if (!(m & (1 << i)))
       continue;
@@ -427,8 +633,54 @@ static void write_changed(struct panel *p) {
       // the panel shows what the chip has
       if (read_regs(reg) == 0)
         panel_set_regs(p, reg);
+      bad = 1;
     }
   }
+  if (!bad && !p->au.on)
+    auto_unmark();
+}
+
+// AUTO's frame, dt ms after its last: 50h to 5Ah and the gain counter read
+// back, a burst of the output unless the stream's frame brought n samples,
+// and AUTO's writes at once; what the panel answers. An error goes to the
+// status strip, once.
+static int auto_frame(struct panel *p, int n, unsigned dt) {
+  u8 reg[S3DM_REGS];
+  char text[64];
+  int v, r;
+
+  if (sim)
+    return n > 0 ? 0 : panel_sim(p, 1);
+  v = read_regs(reg);
+  if (v >= 0)
+    v = reg_read(0x5E);
+  if (v >= 0 && n <= 0) {
+    n = stream_burst(raw, AUTO_N);
+    if (n < 0)
+      v = n;
+  }
+  if (v < 0) {
+    if (v != auto_err) {
+      snprintf(text, sizeof(text), "AUTO: %s",
+               v == -EPERM ? "needs regs_write" : strerror(-v));
+      status(p, text);
+      auto_err = v;
+    }
+    return 0;
+  }
+  if (auto_err) {
+    auto_err = 0;
+    status(p, own_text);
+  }
+  // a change from elsewhere: the panel shows it, and AUTO takes it as the
+  // user's
+  if (memcmp(reg, p->reg, sizeof(reg)))
+    panel_set_regs(p, reg);
+  r = panel_auto_frame(p, raw, (unsigned)n, burst_late <= AUTO_LATE, dt, reg,
+                       (u8)v);
+  if (r & PANEL_REGS)
+    write_changed(p);
+  return r & ~PANEL_REGS;
 }
 
 static int run_panel(int x11, int scale, const char *card) {
@@ -437,8 +689,8 @@ static int run_panel(int x11, int scale, const char *card) {
   struct pollfd pfd[16];
   struct uievt e;
   const char *why = "";
-  long next_live, next_stream, last_stream, now, wait;
-  int shown = 1, quit = 0, model = 0, regs = 0, n, nd, i, r, v, expose;
+  long next_live, next_stream, last_stream, next_auto, last_auto, now, wait;
+  int shown = 1, quit = 0, model = 0, regs = 0, own, n, nd, i, r, v, expose;
   s16 x, y, w, h;
   u8 reg[S3DM_REGS];
 
@@ -467,17 +719,23 @@ static int run_panel(int x11, int scale, const char *card) {
     ;
   display_put(&d, 0, 0, LAY_W, LAY_H);
   next_live = now_ms() + LIVE_MS;
-  next_stream = last_stream = now_ms();
+  next_stream = last_stream = next_auto = last_auto = now_ms();
   while (!stop && !quit) {
+    // AUTO's own frames, while the stream's don't run
+    own = panel_auto(&p) && !(shown && panel_stream(&p));
+    panel_auto_hidden(&p, own);
     now = now_ms();
     wait = shown ? next_live - now : -1;
     if (shown && panel_stream(&p) && next_stream - now < wait)
       wait = next_stream - now;
-    if (wait < 0 && shown)
+    if (own && (wait < 0 || next_auto - now < wait))
+      wait = next_auto - now;
+    if (wait < 0 && (shown || own))
       wait = 0;
     nd = display_pollfds(&d, pfd, 8);
     n = nd + lnx_pollfds(pfd + nd, 8);
-    if (poll(pfd, (nfds_t)n, shown ? (int)wait : -1) < 0 && errno != EINTR)
+    if (poll(pfd, (nfds_t)n, shown || own ? (int)wait : -1) < 0 &&
+        errno != EINTR)
       break;
     now = now_ms();
     // the display's input, all that waits
@@ -490,10 +748,17 @@ static int run_panel(int x11, int scale, const char *card) {
         prefs_save(&p);
       if (r & PANEL_STREAM)
         next_stream = last_stream = now;
+      if (r & PANEL_AUTO)
+        next_auto = last_auto = now;
       if (r & PANEL_MODEL)
         model = 1;
       if (r & PANEL_HIDE)
         quit = 1;
+    }
+    // what the input set reaches the chip before AUTO reads it back
+    if (regs) {
+      write_changed(&p);
+      regs = 0;
     }
     // changes made elsewhere
     for (i = nd; i < n; i++)
@@ -513,16 +778,17 @@ static int run_panel(int x11, int scale, const char *card) {
       panel_event(&p, &e);
       next_live = now + LIVE_MS;
     }
-    // the output, every STREAM_MS
+    // the output, every STREAM_MS, and AUTO's frames with it or of its own
     if (shown && panel_stream(&p) && now >= next_stream) {
-      stream_read(&p, (unsigned)(now - last_stream));
+      if (stream_read(&p, (unsigned)(now - last_stream)) & PANEL_MODEL)
+        model = 1;
       last_stream = now;
       next_stream = now + STREAM_MS;
-    }
-    // the registers, then the graph, after all the input that waited
-    if (regs) {
-      write_changed(&p);
-      regs = 0;
+    } else if (own && now >= next_auto) {
+      if (auto_frame(&p, 0, (unsigned)(now - last_auto)) & PANEL_MODEL)
+        model = 1;
+      last_auto = now;
+      next_auto = now + AUTO_MS;
     }
     if (model) {
       panel_model(&p);
@@ -535,6 +801,11 @@ static int run_panel(int x11, int scale, const char *card) {
       display_put(&d, x, y, w, h);
     }
   }
+  // AUTO gives the user's setting back
+  if (p.au.on) {
+    panel_auto_stop(&p);
+    write_changed(&p);
+  }
 #ifndef NO_X11
   xwin_close(d.xw);
 #endif
@@ -542,10 +813,75 @@ static int run_panel(int x11, int scale, const char *card) {
   return 0;
 }
 
+// two states with the same first word, as AUTO's readout gives them
+static int same_word(const char *a, const char *b) {
+  while (*a && *a != ' ' && *a == *b) {
+    a++;
+    b++;
+  }
+  return (!*a || *a == ' ') && (!*b || *b == ' ');
+}
+
+// AUTO without the panel, until a signal: its frames every AUTO_MS, and its
+// state on stdout
+static int run_auto(const char *card) {
+  struct panel p;
+  struct timespec ts = {0, AUTO_MS * 1000000L};
+  char said[16] = "", status_said[sizeof(p.status)] = "";
+  long last, now, said_at = 0;
+
+  panel_start(&p, card);
+  snprintf(status_said, sizeof(status_said), "%s", p.status);
+  panel_set_auto(&p, 1, panel_target(&p));
+  panel_auto_hidden(&p, 1);
+  signal(SIGINT, on_signal);
+  signal(SIGTERM, on_signal);
+  signal(SIGHUP, on_signal);
+  printf("ess3d: AUTO at %+d.%d dB on %s, until interrupted\n",
+         panel_target(&p) / 10, abs(panel_target(&p)) % 10, p.status);
+  last = now_ms();
+  while (!stop) {
+    u8 was[S3DM_REGS], kept = p.au.limit;
+    int r;
+
+    memcpy(was, p.au.expect, sizeof(was));
+    nanosleep(&ts, 0);
+    now = now_ms();
+    auto_frame(&p, 0, (unsigned)(now - last));
+    last = now;
+    // what made AUTO leave the limit to the user
+    for (r = 0; kept && !p.au.limit && r < S3DM_REGS; r++)
+      if (p.au.expect[r] != was[r])
+        printf("ess3d: %02Xh reads %02Xh, not %02Xh: the limit is the user's\n",
+               addr[r], p.au.expect[r], was[r]);
+    if (strcmp(status_said, p.status)) {
+      snprintf(status_said, sizeof(status_said), "%s", p.status);
+      printf("ess3d: %s\n", p.status);
+    }
+    if (same_word(said, p.auto_shown) && now - said_at < AUTO_SAY_MS)
+      continue;
+    snprintf(said, sizeof(said), "%s", p.auto_shown);
+    said_at = now;
+    printf("AUTO: %s, 52h %02Xh of %02Xh, out %d, in %d, mid %d (0.1 dB), "
+           "counter %u, late %u\n",
+           p.auto_shown, p.reg[S3DM_R52], p.au.ceiling, p.au.w_out, p.au.w_in,
+           p.au.m_db, p.au.counter, burst_late);
+    fflush(stdout);
+  }
+  // the user's setting back
+  if (p.au.on) {
+    panel_auto_stop(&p);
+    write_changed(&p);
+  }
+  printf("ess3d: AUTO stopped, the setting given back\n");
+  return 0;
+}
+
 static void usage(void) {
   fprintf(stderr,
           "usage: ess3d [--x11 | --fb] [--scale N] [--card NAME] [--sim]\n"
           "       ess3d [--card NAME] [--sim] --shot FILE.bmp\n"
+          "       ess3d [--card NAME] [--sim] --auto\n"
           "       ess3d [--card NAME] [--sim] COMMAND...  "
           "(on, off, level N, limit on, show...)\n");
   exit(2);
@@ -555,6 +891,7 @@ int main(int argc, char **argv) {
   struct ess3d_cmd c;
   const char *card = "ES1869", *shot_file = 0;
   char line[512];
+  int autonomous = 0;
   int i, x11 = -1, scale = 1, err;
 
   line[0] = 0;
@@ -571,6 +908,8 @@ int main(int argc, char **argv) {
       card = argv[++i];
     else if (!strcmp(argv[i], "--shot") && i + 1 < argc)
       shot_file = argv[++i];
+    else if (!strcmp(argv[i], "--auto"))
+      autonomous = 1;
     else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help"))
       usage();
     else if (strlen(line) + strlen(argv[i]) + 2 < sizeof(line)) {
@@ -596,6 +935,8 @@ int main(int argc, char **argv) {
   }
   if (shot_file)
     err = shot(card, shot_file);
+  else if (autonomous)
+    err = run_auto(card);
   else if (line[0])
     err = commands(&c);
   else

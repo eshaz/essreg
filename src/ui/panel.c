@@ -39,7 +39,15 @@ static int limit_on(const struct panel *p) {
   return power_on(p) && (p->reg[S3DM_R50] & 1);
 }
 
-static s16 vmax(int i) { return (s16)((1 << lay_ctls[i].bits) - 1); }
+#define TARGET_STEPS 24 // TARGET's steps of 1 dB, -12 to +12
+#define AUTO_N 256      // samples of a burst that AUTO takes, at most
+
+s16 panel_vmax(int i) {
+  return i == L_TARGET ? TARGET_STEPS : (s16)((1 << lay_ctls[i].bits) - 1);
+}
+
+// 1 while the automatic control steers 52h
+static int auto_on(const struct panel *p) { return p->auto_want && p->au.on; }
 
 static int slider(int i) {
   return i >= 0 && i < L_COUNT && lay_ctls[i].kind == LK_SLIDER;
@@ -173,6 +181,50 @@ int panel_active(const struct panel *p) {
   return limit_on(p) && panel_reduction(p) > 0;
 }
 
+// AUTO's readout: what it does, and how far the output's width is from
+// TARGET, or the program's own width in the gate's band while the gate is
+// closed
+static void auto_text(const struct panel *p, char *b, unsigned size) {
+  const struct s3da *a = &p->au;
+  const char *w = 0;
+  char n[12];
+  s16 v = a->err;
+
+  if (!p->auto_want)
+    w = "OFF";
+  else if (!a->on)
+    w = "WAIT";
+  else if (a->state & S3DA_PAUSED)
+    w = "PAUSED";
+  else if (a->state & S3DA_NOPACE)
+    w = "NO PACE";
+  else if (!a->have)
+    w = "WAIT";
+  if (w) {
+    strncpy(b, w, size - 1);
+    b[size - 1] = 0;
+    return;
+  }
+  if (a->state & S3DA_GATE) {
+    w = "GATE ";
+    v = a->w_gate;
+  } else if (a->state & S3DA_CLIP) {
+    w = "CLIP ";
+  } else if (a->state & S3DA_LOUD) {
+    w = "LOUD ";
+  } else if (a->state & S3DA_QUIET) {
+    w = "QUIET ";
+  } else if (a->state & S3DA_SETTLE) {
+    w = "WAIT ";
+  } else if (a->state & S3DA_HELD) {
+    w = "LIMIT ";
+  } else {
+    w = a->state & S3DA_STEER ? "STEER " : "HOLD ";
+  }
+  v = (s16)(v > 999 ? 999 : v < -999 ? -999 : v);
+  join(b, size, w, fixed(n, v, 1, 1), " dB");
+}
+
 // what control i reads out
 static void readout(struct panel *p, int i, char *b, unsigned size) {
   char n[12];
@@ -214,6 +266,23 @@ static void readout(struct panel *p, int i, char *b, unsigned size) {
       join(b, size, "WIDTH ", fixed(n, s3ds_width(&p->out), 1, 1), " dB");
     }
     break;
+  case L_AUTO_STATE:
+    auto_text(p, b, size);
+    break;
+  case L_TARGET:
+    join(b, size, "", fixed(n, p->target, 1, 1), " dB");
+    break;
+  case L_LEVEL:
+    if (auto_on(p)) {
+      // the ceiling the user set, under which the control steers
+      u8 r[S3DM_REGS];
+
+      memcpy(r, p->reg, sizeof(r));
+      r[S3DM_R52] = p->au.ceiling;
+      s3dm_text(lay_ctls[i].text, r, b, size);
+      break;
+    }
+    /* fall through */
   default:
     if (lay_ctls[i].text >= 0)
       s3dm_text(lay_ctls[i].text, p->reg, b, size);
@@ -227,7 +296,11 @@ static int dimmed(const struct panel *p, int i) {
   case L_DEFAULTS:
   case L_TIPS:
   case L_STREAM:
+  case L_AUTO:
     return 0;
+  case L_AUTO_STATE:
+  case L_TARGET:
+    return !p->auto_want;
   case L_SCOPE:
   case L_VU:
   case L_CORR:
@@ -461,7 +534,7 @@ static void control(struct gfx *g, struct panel *p, int i) {
              st & W_DIM ? C_FACE_LO : C_INK);
     readout(p, i, b, sizeof(b));
     w_lcd(g, c->lx, (s16)(c->y + 1), c->lw, b, st & W_DIM);
-    w_slider(g, c->ax, c->ay, c->aw, v, vmax(i), c->sect, st);
+    w_slider(g, c->ax, c->ay, c->aw, v, panel_vmax(i), c->sect, st);
     break;
   case LK_LCD:
     readout(p, i, b, sizeof(b));
@@ -570,6 +643,7 @@ void panel_init(struct panel *p) {
   p->stream = 1;
   s3ds_reset(&p->out);
   memset(p->seen, 0x80, sizeof(p->seen)); // nothing shown yet
+  s3da_reset(&p->au);
   gr_reset(&p->gr);
   mark_all(p);
 }
@@ -643,14 +717,34 @@ int panel_feed(struct panel *p, const u8 *raw, unsigned n, unsigned dt) {
   return PANEL_REDRAW;
 }
 
+// the simulated side's width, 64 with the effect off, and more by the
+// model's boost of the side at 52h, so that AUTO steers the simulated chip
+// as it would a real one
+static s16 sim_width(struct panel *p) {
+  s16 db, lo = 64, hi = 512, w;
+
+  if (!power_on(p))
+    return 64;
+  db = s3da_band(&p->au, p->reg, p->reg[S3DM_R52] & 0x3F);
+  while (lo < hi) {
+    w = (s16)((lo + hi) / 2);
+    if (s3ds_db10((u32)w * (u32)w) - s3ds_db10(64UL * 64) < db)
+      lo = (s16)(w + 1);
+    else
+      hi = w;
+  }
+  return lo;
+}
+
 int panel_sim(struct panel *p, unsigned bursts) {
   static u8 raw[4 * PANEL_SIM_N];
-  s16 w = (s16)(power_on(p) ? 64 + 3 * (p->reg[S3DM_R52] & 0x3F) : 64);
   int r = 0;
 
   while (bursts--) {
-    s3ds_sim(raw, PANEL_SIM_N, &p->sim_t, w);
+    s3ds_sim(raw, PANEL_SIM_N, &p->sim_t, sim_width(p));
     r |= panel_feed(p, raw, PANEL_SIM_N, PANEL_SIM_MS);
+    r |= panel_auto_frame(p, raw, PANEL_SIM_N, 1, PANEL_SIM_MS, p->reg,
+                          (u8)(4 * (p->reg[S3DM_R52] & 0x3F)));
   }
   return r;
 }
@@ -787,27 +881,184 @@ void panel_draw(struct panel *p, struct gfx *g) {
   help(g, p);
 }
 
+// the automatic control's writes into the registers, as an input's would
+// be: PANEL_REGS and the like when there were any
+static int auto_writes(struct panel *p, const struct s3da_write *w, int n) {
+  int i, k, r = 0;
+
+  for (i = 0; i < n; i++) {
+    if (p->reg[w[i].reg] == w[i].val)
+      continue;
+    p->reg[w[i].reg] = w[i].val;
+    p->changed = (u8)(p->changed | 1 << w[i].reg);
+    r = PANEL_REDRAW | PANEL_REGS | PANEL_MODEL;
+    if (w[i].reg == S3DM_R50)
+      mark_all(p);
+    for (k = 0; k < L_COUNT; k++)
+      if (lay_ctls[k].bits && lay_ctls[k].reg == w[i].reg)
+        mark_ctl(p, k);
+    if (w[i].reg == S3DM_R52)
+      mark_ctl(p, L_REDUCTION);
+  }
+  return r;
+}
+
+// TARGET at step (0 to TARGET_STEPS), and the limit's levels with it
+static int set_target(struct panel *p, s16 step) {
+  struct s3da_write w[S3DA_WRITES];
+  s16 t = (s16)(10 * step - 10 * TARGET_STEPS / 2);
+
+  if (t == p->target)
+    return 0;
+  p->target = t;
+  mark_ctl(p, L_TARGET);
+  mark_ctl(p, L_AUTO_STATE);
+  return PANEL_REDRAW | PANEL_PREFS |
+         auto_writes(p, w, s3da_target(&p->au, t, w));
+}
+
+// LEVEL while AUTO steers: the ceiling, and 52h under it at once
+static int set_ceiling(struct panel *p, s16 v) {
+  struct s3da *a = &p->au;
+  struct s3da_write w;
+  int r = PANEL_REDRAW;
+
+  if (v == a->ceiling)
+    return 0;
+  a->ceiling = (u8)v;
+  a->user[S3DM_R52] = (u8)((a->user[S3DM_R52] & 0xC0) | v);
+  if (a->level > v) {
+    a->level = v;
+    a->acc = 0;
+  }
+  if (a->pregate > v)
+    a->pregate = v;
+  else if (a->pregate < -v)
+    a->pregate = (s16)-v;
+  if ((p->reg[S3DM_R52] & 0x3F) > v) {
+    w.reg = S3DM_R52;
+    w.val = (u8)((p->reg[S3DM_R52] & 0xC0) | v);
+    a->expect[S3DM_R52] = w.val;
+    r |= auto_writes(p, &w, 1);
+  }
+  mark_ctl(p, L_LEVEL);
+  return r;
+}
+
+// AUTO switched on or off: the control starts from the registers as they
+// are, or gives the user's setting back
+static int switch_auto(struct panel *p, int on) {
+  struct s3da_write w[S3DA_WRITES];
+  int r = PANEL_REDRAW | PANEL_PREFS | PANEL_AUTO;
+
+  if (on == p->auto_want)
+    return 0;
+  p->auto_want = (u8)on;
+  if (on && p->chip) {
+    p->au.target = p->target;
+    r |= auto_writes(p, w, s3da_start(&p->au, p->reg, w));
+  } else if (!on) {
+    r |= auto_writes(p, w, s3da_stop(&p->au, p->reg, w));
+  }
+  mark_ctl(p, L_AUTO);
+  mark_ctl(p, L_AUTO_STATE);
+  mark_ctl(p, L_TARGET);
+  mark_ctl(p, L_LEVEL);
+  return r;
+}
+
+void panel_set_auto(struct panel *p, int on, s16 target) {
+  target = (s16)(target < -120 ? -120 : target > 120 ? 120 : target);
+  p->auto_want = (u8)(on != 0);
+  p->target = (s16)(target / 10 * 10);
+  mark_ctl(p, L_AUTO);
+  mark_ctl(p, L_AUTO_STATE);
+  mark_ctl(p, L_TARGET);
+}
+
+int panel_auto(const struct panel *p) { return p->auto_want; }
+
+s16 panel_target(const struct panel *p) { return p->target; }
+
+int panel_auto_frame(struct panel *p, const u8 *raw, unsigned n, int paced,
+                     unsigned dt, const u8 *chip, u8 counter) {
+  static s16 lr[2 * AUTO_N];
+  struct s3da_write w[S3DA_WRITES];
+  char t[16];
+  int r = 0;
+
+  if (!p->auto_want)
+    return 0;
+  if (!p->au.on) {
+    // the start, and its frame ends: chip doesn't have its writes yet,
+    // which the next frame reads back
+    p->au.target = p->target;
+    r |= auto_writes(p, w, s3da_start(&p->au, chip, w));
+    auto_text(p, t, sizeof(t));
+    strcpy(p->auto_shown, t);
+    mark_ctl(p, L_AUTO_STATE);
+    return r | PANEL_REDRAW;
+  }
+  n &= ~1u;
+  if (n > AUTO_N)
+    n = AUTO_N;
+  // the offsets as the meters took them out last, the card's own before
+  s3ds_convert(lr, raw, n, (s16)((p->out.dc[0] + 8) >> 4),
+               (s16)((p->out.dc[1] + 8) >> 4));
+  r |=
+      auto_writes(p, w, s3da_frame(&p->au, lr, n, paced, dt, chip, counter, w));
+  auto_text(p, t, sizeof(t));
+  if (strcmp(t, p->auto_shown)) {
+    strcpy(p->auto_shown, t);
+    mark_ctl(p, L_AUTO_STATE);
+    r |= PANEL_REDRAW;
+  }
+  return r;
+}
+
+void panel_auto_hidden(struct panel *p, int hidden) {
+  p->au.window = hidden ? S3DA_HIDDEN : S3DA_SHOWN;
+}
+
+int panel_auto_stop(struct panel *p) {
+  struct s3da_write w[S3DA_WRITES];
+
+  return auto_writes(p, w, s3da_stop(&p->au, p->reg, w));
+}
+
 s16 panel_value(const struct panel *p, int i) {
   const struct lay_ctl *c = &lay_ctls[i];
 
   if (i == L_STREAM)
     return p->stream;
+  if (i == L_AUTO)
+    return p->auto_want;
+  if (i == L_TARGET)
+    return (s16)((p->target + 10 * TARGET_STEPS / 2) / 10);
+  if (i == L_LEVEL && auto_on(p))
+    return p->au.ceiling;
   if (!c->bits)
     return 0;
-  return (s16)(p->reg[c->reg] >> c->shift & vmax(i));
+  return (s16)(p->reg[c->reg] >> c->shift & panel_vmax(i));
 }
 
 int panel_set_value(struct panel *p, int i, s16 v) {
   const struct lay_ctl *c = &lay_ctls[i];
   u8 mask, n;
 
+  if (i == L_TARGET)
+    return set_target(p, (s16)(v < 0              ? 0
+                               : v > TARGET_STEPS ? TARGET_STEPS
+                                                  : v));
+  if (i == L_LEVEL && auto_on(p))
+    return set_ceiling(p, (s16)(v < 0 ? 0 : v > 63 ? 63 : v));
   if (!c->bits)
     return 0;
   if (v < 0)
     v = 0;
-  if (v > vmax(i))
-    v = vmax(i);
-  mask = (u8)(vmax(i) << c->shift);
+  if (v > panel_vmax(i))
+    v = panel_vmax(i);
+  mask = (u8)(panel_vmax(i) << c->shift);
   n = (u8)((p->reg[c->reg] & ~mask) | (v << c->shift & mask));
   if (i == L_EFFECT)
     n |= 0x04; // released from reset whenever it is on or off
@@ -884,6 +1135,8 @@ static int click(struct panel *p, int i) {
     panel_set_stream(p, !p->stream);
     return PANEL_REDRAW | PANEL_STREAM | PANEL_PREFS;
   }
+  if (i == L_AUTO)
+    return switch_auto(p, !p->auto_want);
   switch (c->kind) {
   case LK_POWER:
   case LK_TOGGLE:
@@ -983,13 +1236,13 @@ static int key(struct panel *p, const struct uievt *e) {
     return r;
   switch (e->key) {
   case UI_K_PGDN:
-    return r | step(p, (s16)(-(vmax(i) / 8 + 1)));
+    return r | step(p, (s16)(-(panel_vmax(i) / 8 + 1)));
   case UI_K_PGUP:
-    return r | step(p, (s16)(vmax(i) / 8 + 1));
+    return r | step(p, (s16)(panel_vmax(i) / 8 + 1));
   case UI_K_HOME:
     return r | panel_set_value(p, i, 0);
   case UI_K_END:
-    return r | panel_set_value(p, i, vmax(i));
+    return r | panel_set_value(p, i, panel_vmax(i));
   }
   return r;
 }
@@ -1030,7 +1283,8 @@ int panel_event(struct panel *p, const struct uievt *e) {
     if (p->drag && slider(p->press)) {
       c = &lay_ctls[p->press];
       return panel_set_value(
-          p, p->press, w_slider_value(c->ax, c->aw, e->x, vmax(p->press)));
+          p, p->press,
+          w_slider_value(c->ax, c->aw, e->x, panel_vmax(p->press)));
     }
     i = lay_hit(e->x, e->y);
     if (i == p->hover)
@@ -1056,7 +1310,8 @@ int panel_event(struct panel *p, const struct uievt *e) {
     if (slider(i) && lay_in_part(i, e->x, e->y)) {
       c = &lay_ctls[i];
       p->drag = 1;
-      r = panel_set_value(p, i, w_slider_value(c->ax, c->aw, e->x, vmax(i)));
+      r = panel_set_value(p, i,
+                          w_slider_value(c->ax, c->aw, e->x, panel_vmax(i)));
     }
     return r | PANEL_REDRAW;
   case UI_UP:

@@ -471,6 +471,35 @@ output ([The Armada's card](S3DMEASURE.md#the-armadas-card)).
   envelope of each signal, as Desper's patent has rectified sum and
   difference signals, but its circuit wasn't measured.
 
+## Steering from the output
+
+Desper's patent has two loops around the processor. A fast one keeps the
+difference signal from running away, and control circuit 118 steers the
+space control slowly, so that the output's difference and sum keep a set
+proportion, the round figure of a Lissajous display. The ES1869 has only the
+fast one, the limit, whose levels compare the S out with the M within
+milliseconds and which never raises the gain over 52h.
+
+ess3d's AUTO adds the slow loop on the host, from the output that 5Eh reads
+(`src/s3dstrm.h`). Every frame, a burst read on the processor's clock gives
+blocks of 64 samples, whose bins 344 Hz apart give the S out and the M. AUTO
+pools a second of the band from 689 Hz to 2.8 kHz, where the band-pass
+works, and steers 52h toward TARGET under the user's LEVEL. It divides by
+the model's slope of the band's boost at each step of 52h, from under 0.1 dB
+a step at the bottom to 0.7 dB at the top, so that its loop runs as fast at
+every level, and it adds the boost of the steps that its pools don't hold
+yet, so that their lag doesn't make it overshoot. It sets the limit 3 and 4
+dB over TARGET with 5Ah at 00h, a pure ratio as in the patent, so the chip
+protects within milliseconds while the host steers over seconds.
+
+AUTO also has what neither the patent's chip nor the ES1869 has: a gate on
+the program's own width, the S out divided by the model's gain, which takes
+the effect from mono program, and a watch on the port's clip. The 12 to 16
+us between the port's L and R words make mono read about 23 dB under the M
+over the whole band, but 30 dB under it at 689 Hz and 1 kHz, so the gate
+decides there. [ESS3D.md](ESS3D.md#steering-the-width-automatically)
+describes AUTO for the user, and `src/s3dauto.h` its constants.
+
 ## Sources
 
 * The ES1869 data sheet, SAM0023-122898, in [docs/datasheet](datasheet).

@@ -19,7 +19,7 @@ const struct lay_card lay_cards[LAY_CARDS] = {
   {2, 72, 236, 76},   // the band-pass's graph and readouts
   {2, 150, 236, 20},  // the level
   {2, 172, 236, 156}, // the limit, its graphs, levels and rates
-  {2, 330, 236, 114}  // the output: its goniometer and meters
+  {2, 330, 236, 131}  // the output: its goniometer, meters and AUTO
 };
 
 const struct lay_ctl lay_ctls[L_COUNT] = {
@@ -126,7 +126,7 @@ const struct lay_ctl lay_ctls[L_COUNT] = {
    0, "DEFAULTS",
    "Puts back ESS's settings: LEVEL at the top, MONITOR off, LIMIT off, "
    "and the limit's levels and rates as ESS's drivers set them."},
-  {LK_CHECK, TS_COUNT, 0, 0, 0, -1, 9, 0, 194, 448, 40, 13, 196, 449, 11, 11,
+  {LK_CHECK, TS_COUNT, 0, 0, 0, -1, 10, 0, 194, 465, 40, 13, 196, 466, 11, 11,
    0, 0, "TIPS",
    "Shows what a part of the panel does when the pointer rests on it, as "
    "this bubble does. With TIPS off the help stays hidden, but F1 still "
@@ -172,7 +172,37 @@ const struct lay_ctl lay_ctls[L_COUNT] = {
    169, 66, "WIDTH",
    "Shows the side's level against the mid's, in dB: far under 0 for "
    "mono, near 0 for unrelated channels, and over 0 where the side "
-   "outweighs the mid. LEVEL and the limit move it."}};
+   "outweighs the mid. LEVEL and the limit move it."},
+  {LK_TOGGLE, TS_STREAM, 0, 0, 0, -1, 8, 1, 100, 332, 68, 16, 134, 333, 34,
+   14, 0, 0, "AUTO",
+   "Steers LEVEL by itself, as the Spatializer's own AutoSpace does: ess3d "
+   "measures the output's side against its mid from 689 Hz to 2.8 kHz "
+   "over the last second and moves the effect toward TARGET, under the "
+   "LEVEL you set, which becomes its ceiling. It narrows quickly and "
+   "widens slowly, holds within 1 dB of the target, takes the effect away "
+   "from mono program, rests in silence, backs off near the clip, and "
+   "switches the limit on a few dB over the target for sudden peaks. It "
+   "runs as long as ess3d does, shown or not. Off, LEVEL and the limit "
+   "come back as they were."},
+  {LK_LCD, TS_STREAM, 0, 0, 0, -1, -1, -1, 172, 333, 63, 14, 172, 333, 63, 14,
+   172, 63, "STATE",
+   "Shows what AUTO does: STEER while it moves the effect, HOLD within 1 "
+   "dB of the target or where LEVEL can go no further, GATE while mono "
+   "program has the effect taken away, "
+   "CLIP while it backs off from the clip, LOUD when the mid itself nears "
+   "the clip and the input wants turning down, LIMIT while the chip's "
+   "limit holds the gain, QUIET in silence, WAIT for a second after a "
+   "change, PAUSED while the effect is off or the monitor on, and NO PACE "
+   "when the driver can't read the output on the processor's clock."},
+  {LK_SLIDER, TS_STREAM, 0, 0, 0, -1, 9, 0, 4, 445, 231, 16, 121, 445, 113, 16,
+   66, 52, "TARGET",
+   "Sets the width AUTO steers toward, from -12 to +12 dB in steps of 1 "
+   "dB: the side's level against the mid's from 689 Hz to 2.8 kHz, where "
+   "the effect works. At 0 dB, the default, side and mid come out alike "
+   "there, the round figure that the patent's AutoSpace aims for; lower "
+   "keeps the sound nearer the speakers, higher spreads it. WIDTH reads "
+   "the whole band, which mono bass pulls lower. The limit follows TARGET, "
+   "a few dB over it."}};
 
 const struct lay_tip lay_flow_tips[WF_PARTS] = {
   {TS_COUNT, "M/S MATRIX",
@@ -223,10 +253,10 @@ const struct lay_tip lay_flow_tips[WF_PARTS] = {
    "them grows."}};
 // clang-format on
 
-const s8 lay_tabs[] = {L_EFFECT,    L_MONITOR,    L_DEFAULTS,   L_LEVEL,
-                       L_LIMIT,     L_FALL_LEVEL, L_RISE_LEVEL, L_FIXED_LEVEL,
-                       L_FALL_RATE, L_RISE_RATE,  L_STREAM,     L_TIPS,
-                       -1};
+const s8 lay_tabs[] = {
+    L_EFFECT,     L_MONITOR,    L_DEFAULTS,    L_LEVEL,     L_LIMIT,
+    L_FALL_LEVEL, L_RISE_LEVEL, L_FIXED_LEVEL, L_FALL_RATE, L_RISE_RATE,
+    L_STREAM,     L_AUTO,       L_TARGET,      L_TIPS,      -1};
 
 int lay_hit(s16 x, s16 y) {
   int i;

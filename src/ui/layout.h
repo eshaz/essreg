@@ -1,5 +1,5 @@
 /*
- * Where the 3-D panel's parts go, 240 by 463 pixels: the cards of its
+ * Where the 3-D panel's parts go, 240 by 480 pixels: the cards of its
  * sections in the order the signal flows through the effect, the output's
  * last, and the
  * controls, each with the field it sets, its readout, its name, its help
@@ -23,8 +23,8 @@
 #include "esstypes.h"
 
 #define LAY_W 240
-#define LAY_H 463
-#define LAY_FOOT_Y 446 // the status strip
+#define LAY_H 480
+#define LAY_FOOT_Y 463 // the status strip
 
 // the controls' kinds
 enum {
@@ -62,17 +62,20 @@ enum {
   L_FALL_RATE,
   L_RISE_RATE,
   L_DEFAULTS,
-  L_TIPS,     // the help's bubbles on or off
-  L_STREAM,   // the output read from the chip, on or off
-  L_SCOPE,    // its goniometer
-  L_VU,       // its meters
-  L_CORR,     // its correlation
-  L_OUT_PEAK, // its held peak
-  L_WIDTH,    // the side's level against the mid's
+  L_TIPS,       // the help's bubbles on or off
+  L_STREAM,     // the output read from the chip, on or off
+  L_SCOPE,      // its goniometer
+  L_VU,         // its meters
+  L_CORR,       // its correlation
+  L_OUT_PEAK,   // its held peak
+  L_WIDTH,      // the side's level against the mid's
+  L_AUTO,       // the automatic control, on or off
+  L_AUTO_STATE, // what it does
+  L_TARGET,     // the width it steers toward
   L_COUNT
 };
 
-#define LAY_ROWS 10 // the keyboard's grid
+#define LAY_ROWS 11 // the keyboard's grid
 
 struct lay_card {
   s16 x, y, w, h;

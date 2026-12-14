@@ -23,6 +23,8 @@ Follow the effect from the taskbar, where the tray icon shows whether the effect
 .IP \(bu 2
 Adjust every setting on one panel, which draws the signal path as it was measured and graphs what each setting does while you move it, the same in Windows 98 and in Linux.
 .IP \(bu 2
+Let ess3d steer the width from the effect's own output, as the Spatializer's automatic mode did.
+.IP \(bu 2
 Measure what each setting does to the sound, without a microphone.
 .PP
 This manual is also ess3d's Windows help file, \fBESS3D.HLP\fR, which the tray icon and the panel open, and its man page in Linux.
@@ -92,7 +94,7 @@ A second \fBess3d tray\fR opens or closes the panel of the icon that is already 
 The tray icon needs Windows 95 or later, because ess3d is a 16-bit program and reaches the notification area through Windows 95's 32-bit shell.
 .SH "THE 3-D PANEL"
 .PP
-The panel holds every setting of the effect in a window of 240 by 463 pixels, which ess3d draws itself, so that it looks the same in Windows 98 as in Linux. Its parts follow the sound through the effect, from the top:
+The panel holds every setting of the effect in a window of 240 by 480 pixels, which ess3d draws itself, so that it looks the same in Windows 98 as in Linux. Its parts follow the sound through the effect, from the top:
 .IP \(bu 2
 The signal-flow diagram, which shows the path of the sound through the effect as it was measured. The block of the control under the pointer lights up.
 .IP \(bu 2
@@ -104,7 +106,7 @@ LEVEL.
 .IP \(bu 2
 The limit, with its switch, REDUCTION, the LIMIT and TIME graphs, its three levels and its two rates.
 .IP \(bu 2
-The output, read from the chip, with its switch STREAM, the SCOPE goniometer, the LEVELS of left and right, CORR, PEAK and WIDTH.
+The output, read from the chip, with its switch STREAM, the SCOPE goniometer, the LEVELS of left and right, CORR, PEAK and WIDTH, and AUTO, which steers LEVEL from it, with its state and TARGET.
 .IP \(bu 2
 The status strip, with TIPS.
 .PP
@@ -183,6 +185,64 @@ The samples come from the chip's own converter, so they show the processor's wor
 ess3d works out the meters and draws the figure with the processor's MMX instructions where it has them, as the Celeron in the Armada does, which MMX in the scope's corner shows; elsewhere it does the same work without them.
 .PP
 The rebuilt \fBES1869.VXD\fR, from version 1.32, reads each burst itself, one sample at each tick of the processor's clock, so the samples follow one another as the processor made them and the scope draws the waveform whole. A burst of 64 takes it about 3 ms, where a burst read a register at a time takes 7 ms for twice the samples, scattered. In Windows, \fBESS3DTK.DLL\fR paces the panel from the multimedia timer, about 20 times a second on the Armada, where Windows' own timers manage 12. With \fBDirectDraw=1\fR in the \fB[ess3d]\fR section of \fBESS3D.INI\fR, \fBESS3DDD.DLL\fR puts the scope on the screen through DirectDraw, so that the display card copies it. It is off by default, because on the Armada's display a DirectDraw frame takes 1.9 ms, most of it in locking the card's memory, where Windows' own graphics copy the scope in 0.7 ms; another card may do better. Without the helpers, ess3d draws and paces itself through Windows alone, about 12 times a second with the rebuilt driver and 9 without it. In Linux, the panel reads through the driver's register hwdep, where writing 5Ch takes the driver's \fBregs_write\fR parameter and root, as for any register without a control, and the status strip says so when they are missing. In X11 it hands the server its frames through shared memory where the server allows it.
+.SS "Steering the width automatically"
+.PP
+AUTO lets ess3d set LEVEL for you, as the Spatializer's own chips did in their automatic mode. Spatializer's patent for the effect, US 5,412,731, describes a control loop that holds the side and the mid of the output in a fixed proportion, so that a narrow recording is widened and a wide one is left as it is. The ES1869 kept only the fast part of that loop, the limit. With AUTO on, ess3d supplies the slow part: it reads the processor's output as STREAM does, measures the side against the mid between 689 Hz and 2.8 kHz, where the effect works, and moves LEVEL until that proportion sits at TARGET.
+.PP
+The LEVEL you set becomes the ceiling under which AUTO steers. While AUTO runs, the LEVEL slider and its readout show that ceiling, and the graphs and the diagram show the level that AUTO has chosen. The readout beside the switch says what AUTO is doing, and for STEER and HOLD how far the width is from TARGET:
+.TP
+STEER
+Moving the level toward TARGET
+.TP
+HOLD
+Within 1 dB of TARGET, or as far as the level can go
+.TP
+GATE
+The program is mono, or nearly, and the effect is taken off
+.TP
+CLIP
+The output neared its clip, side first: the level backs off
+.TP
+LOUD
+The mid alone nears the clip: lower the input instead
+.TP
+LIMIT
+The chip's limit holds the gain, and the level won't rise
+.TP
+QUIET
+Silence: everything holds
+.TP
+WAIT
+The first second after a start, or after a switch moved
+.TP
+PAUSED
+The effect is off or in reset, or MONITOR is on
+.TP
+NO PACE
+The output can't be read on the processor's clock
+.TP
+OFF
+AUTO is off
+.PP
+AUTO narrows the image within about a second and widens it over about four, at most 8 dB a second of the effect's boost down and 2 dB up, and it holds anywhere within 1 dB of TARGET, so the image doesn't breathe with the music. A recording that is already as wide as TARGET needs no effect, and AUTO holds the level at 00h for it. When the program's own side falls 20 dB under its mid, AUTO stops widening at once, and if it stays there for 1.5 seconds, as in a mono recording or a voice alone, the gate closes and takes the effect off, since widening mono only colors it; once the side rises above -15 dB for 0.3 seconds, the level returns at the widening speed. In silence AUTO holds everything and resumes from what it measured last. When the output comes within 1 dB of its clip with the side ahead of the mid, AUTO takes 1.5 dB off the level, holds that for 3 seconds and returns it at 1 dB a second. When the mid alone is that loud, a smaller effect can't help, and AUTO says LOUD.
+.PP
+As it starts, AUTO switches the limit on for the sudden peaks that a measure over a second can't catch. It sets RISE LEVEL and FALL LEVEL 3 and 4 dB over TARGET, FIXED LEVEL to 00h, so that the limit weighs the side against the mid alone, and the rates to ESS's. If the limit then holds the gain more than a third of the time, AUTO raises both levels a dB at a time, up to 7 dB over TARGET, and lowers them again while it holds less than a tenth of the time. The chip's levels reach about 9 dB over the mid, so above a TARGET of +5 dB the limit stays at its highest.
+.PP
+AUTO takes every change it didn't make as yours. A LEVEL set in the panel, in the Windows mixer or in alsamixer becomes the new ceiling, a change to the limit's switch, levels or rates leaves the limit to you from then on, and MONITOR or the effect switched off pause AUTO. In Windows, \fBess3d up\fR, \fBess3d level 40\fR and the other level commands move the ceiling through the tray while AUTO runs, and the setting box shows the ceiling. Switched off, AUTO gives LEVEL and the limit back as you had them.
+.PP
+TARGET is measured in the effect's band, where the bass doesn't count. WIDTH, below the scope, reads the whole band, which mono bass pulls lower, so the two seldom agree.
+.PP
+AUTO runs as long as ess3d does, the tray in Windows or the panel in Linux, whether the panel shows or not: hidden, it reads a burst ten times a second and weighs two seconds of them. ess3d keeps AUTO and TARGET as you leave them, beside TIPS. AUTO needs the output read on the processor's clock: in Windows the rebuilt \fBES1869.VXD\fR from version 1.32, and in Linux the driver's burst call, or the register hwdep with the driver's \fBregs_write\fR and root, through which ess3d paces the reads itself. While AUTO has the chip changed, ess3d keeps your setting in \fBESS3DA.RST\fR next to \fBESS3D.EXE\fR, or in \fB~/.config/ess3d.auto\fR, and gives it back as it ends, also when Windows shuts down. If ess3d is ended by force, the next ess3d puts the setting back.
+.PP
+To set it up:
+.IP 1. 4
+Set the effect up as Setting up the effect describes, with LEVEL at the most width you would ever want, and MONITOR off.
+.IP 2. 4
+Switch AUTO on, and play music.
+.IP 3. 4
+Choose TARGET by ear. At 0 dB, the default, side and mid come out alike in the effect's band, the round figure on the scope that the patent aims for; lower settles the sound nearer the speakers, and higher spreads it.
+.IP 4. 4
+Watch the state: HOLD most of the time, STEER as the music changes, and GATE on mono program.
 .SS "The parts of the panel"
 .PP
 Each part of the panel has help of its own, which appears in a bubble as Working the panel describes. The texts follow in the panel's order from the top, with the blocks of the diagram beneath it.
@@ -301,6 +361,15 @@ Shows the louder channel's held peak, in dB against the processor's own full sca
 .TP
 \fBWidth\fR
 Shows the side's level against the mid's, in dB: far under 0 for mono, near 0 for unrelated channels, and over 0 where the side outweighs the mid. LEVEL and the limit move it.
+.TP
+\fBAuto\fR
+Steers LEVEL by itself, as the Spatializer's own AutoSpace does: ess3d measures the output's side against its mid from 689 Hz to 2.8 kHz over the last second and moves the effect toward TARGET, under the LEVEL you set, which becomes its ceiling. It narrows quickly and widens slowly, holds within 1 dB of the target, takes the effect away from mono program, rests in silence, backs off near the clip, and switches the limit on a few dB over the target for sudden peaks. It runs as long as ess3d does, shown or not. Off, LEVEL and the limit come back as they were.
+.TP
+\fBState\fR
+Shows what AUTO does: STEER while it moves the effect, HOLD within 1 dB of the target or where LEVEL can go no further, GATE while mono program has the effect taken away, CLIP while it backs off from the clip, LOUD when the mid itself nears the clip and the input wants turning down, LIMIT while the chip's limit holds the gain, QUIET in silence, WAIT for a second after a change, PAUSED while the effect is off or the monitor on, and NO PACE when the driver can't read the output on the processor's clock.
+.TP
+\fBTarget\fR
+Sets the width AUTO steers toward, from -12 to +12 dB in steps of 1 dB: the side's level against the mid's from 689 Hz to 2.8 kHz, where the effect works. At 0 dB, the default, side and mid come out alike there, the round figure that the patent's AutoSpace aims for; lower keeps the sound nearer the speakers, higher spreads it. WIDTH reads the whole band, which mono bass pulls lower. The limit follows TARGET, a few dB over it.
 .SH "THE COMMAND LINE"
 .PP
 .RS 4
@@ -389,7 +458,7 @@ Reach the chip directly, without the VxD
 .PP
 With \fB/q\fR, problems go to \fBESS3D.LOG\fR next to \fBESS3D.EXE\fR, or to the \fB/log=\fR file. The measurement's report goes to \fBESS3D.TXT\fR unless \fB/out=\fR names another file. \fB/base=\fR and \fB/cfg=\fR give the card's Audio_Base and Config_Base in hex. ess3d reaches the card in the same ways as essctl: through the register interface of the rebuilt \fBES1869.VXD\fR, directly with ESS's driver, or from a simulated chip with \fB/sim\fR. Together with \fB/sim\fR, \fB/shot=\fR draws the panel without the card.
 .PP
-In Linux the options are \fB\-\-x11\fR and \fB\-\-fb\fR, which choose the panel's display, \fB\-\-scale N\fR, which draws the panel N times as large, \fB\-\-card NAME\fR, for an ALSA card with another name than \fBES1869\fR, \fB\-\-sim\fR and \fB\-\-shot FILE.bmp\fR.
+In Linux the options are \fB\-\-x11\fR and \fB\-\-fb\fR, which choose the panel's display, \fB\-\-scale N\fR, which draws the panel N times as large, \fB\-\-card NAME\fR, for an ALSA card with another name than \fBES1869\fR, \fB\-\-sim\fR, \fB\-\-shot FILE.bmp\fR, and \fB\-\-auto\fR, which runs AUTO without the panel until it is interrupted, at the TARGET that \fBess3d.conf\fR keeps, and prints its state as it changes.
 .SS "The setting box"
 .PP
 In Windows, ess3d shows the new setting for 1.5 seconds in a small box at the bottom of the screen. The box stays on top of everything else, yet never takes the focus from the game or program in front. If the key is pressed again while the box is up, the same box shows the newer setting, and a click closes it. Full-screen DirectX games draw over the box, so it may not appear there, but the setting changes all the same.
@@ -461,7 +530,7 @@ A window shows the progress, and the report goes to \fBESS3D.TXT\fR next to \fBE
 On the card that this project measured, the band-pass has a zero at 0 Hz and poles near 380 and 540 Hz, and 52h sets its gain in steps of 0.75 dB. The monitor makes the stereo image from the mono sum. With the limit on, 54h and 56h each set a level of the side out, the register's value over 91 times the mid, plus a fixed part that 5Ah sets. The limit lowers the gain while the side out is above both levels and raises it while the side out is below 54h's, and 58h sets how fast it lowers the gain and how much more slowly it raises it again. With the limit off, 54h to 5Ah do nothing.
 .SH "RUNNING ESS3D IN LINUX"
 .PP
-Without commands, ess3d opens the panel, in an X11 window when \fBDISPLAY\fR is set and on the console's framebuffer otherwise (\fB\-\-x11\fR, \fB\-\-fb\fR, \fB\-\-scale N\fR). It sets the effect through the driver's ALSA controls, so other mixers follow its changes, and it reads the live gain through the driver's register hwdep. With commands, it runs them as in Windows (\fBess3d on level 40\fR). \fBman ess3d\fR shows this manual.
+Without commands, ess3d opens the panel, in an X11 window when \fBDISPLAY\fR is set and on the console's framebuffer otherwise (\fB\-\-x11\fR, \fB\-\-fb\fR, \fB\-\-scale N\fR). It sets the effect through the driver's ALSA controls, so other mixers follow its changes, and it reads the live gain through the driver's register hwdep. STREAM and AUTO read the processor's output through the driver's burst call where the driver has it, which needs no privileges, and otherwise through the register hwdep, which takes the driver's \fBregs_write\fR parameter and root. With commands, it runs them as in Windows (\fBess3d on level 40\fR). \fBman ess3d\fR shows this manual.
 .SH "FILES"
 .TP
 \fBESS3D.HLP\fR
@@ -474,10 +543,16 @@ DirectDraw's helper, by \fBESS3D.EXE\fR
 The panel's tick, next to \fBESS3D.EXE\fR
 .TP
 \fBESS3D.INI\fR
-TIPS, STREAM and DirectDraw, in Windows
+The panel's switches, in Windows
+.TP
+\fBESS3DA.RST\fR
+Your setting, while AUTO changes it
 .TP
 \fB~/.config/ess3d.conf\fR
-TIPS and STREAM, in Linux
+The panel's switches, in Linux
+.TP
+\fB~/.config/ess3d.auto\fR
+Your setting while AUTO runs, in Linux
 .TP
 \fBESS3D.LOG\fR
 Problems with \fB/q\fR, next to \fBESS3D.EXE\fR
@@ -499,10 +574,18 @@ With ESS's driver, ess3d can't reach the card while a DOS program holds the soun
 .PP
 The panel's status strip says this when \fBESS3D.EXE\fR was replaced while the tray icon ran. Windows starts every ess3d from the copy that is already loaded, and not from the new file, so a second \fBess3d tray\fR would still open the old panel. Close the icon with \fIClose tray icon\fR or \fBess3d exit\fR before you copy a new \fBESS3D.EXE\fR over the old one, and start it again afterwards.
 .PP
+\fBAUTO: can't write ESS3DA.RST\fR
+.PP
+Before AUTO changes the chip, ess3d keeps your setting in \fBESS3DA.RST\fR next to \fBESS3D.EXE\fR, so that it can be put back if ess3d is ended by force. When the file can't be written, on a full disk or in a folder that can't be written to, AUTO switches itself off and leaves the chip alone. In Linux the file is \fB~/.config/ess3d.auto\fR.
+.PP
 \fBess3d: hw:ES1869: no 3-D controls (not snd-es1869?)\fR
 .PP
 In Linux, the ALSA card named \fBES1869\fR has no 3-D controls, because another driver runs it. Load snd-es1869, or name another card with \fB\-\-card NAME\fR.
 .SS "Other problems"
+.PP
+\fBAUTO says NO PACE.\fR
+.PP
+AUTO measures only samples read on the processor's clock. In Windows that takes the rebuilt \fBES1869.VXD\fR from version 1.32. In Linux, without the driver's burst call, ess3d paces the reads itself, and a busy machine can make it miss the clock now and then, which shows as a moment of NO PACE.
 .PP
 \fBThe tray icon stays green while the limit holds the effect down.\fR
 .PP

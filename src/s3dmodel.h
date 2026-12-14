@@ -46,6 +46,12 @@ u16 s3dm_hz(int i);
 // gain gain8 8ths of a dB off its full gain, as the limit leaves it
 void s3dm_curves(const u8 *reg, s16 gain8, s16 *ss8, s16 *ms8);
 
+// S>S as a power gain in 256ths at the n frequencies hz (in Hz), with the
+// band-passed side's gain gain8 8ths of a dB off its full gain, as for
+// s3dm_curves: what the automatic control (s3dauto.c) divides the side it
+// measures by, 65535 at most
+void s3dm_gains(const u8 *reg, s16 gain8, unsigned n, const u16 *hz, u16 *g256);
+
 // the group delay at the points, in microseconds, of the S out that the
 // band-pass makes: of S>S, or of M>S with the monitor on
 void s3dm_delay(const u8 *reg, s16 *us);
