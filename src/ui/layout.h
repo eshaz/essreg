@@ -32,7 +32,7 @@ enum {
   LK_POWER,  // the power button
   LK_TOGGLE, // a button that stays down while on
   LK_SLIDER, // a slider, with its readout beside it
-  LK_LCD,    // a readout of the model
+  LK_LCD,    // a readout in 7-segment cells
   LK_GRAPH,  // a graph of the model
   LK_FLOW,   // the signal-flow diagram
   LK_METER,  // the limit's light and reduction
@@ -104,6 +104,11 @@ struct lay_tip {
 #define LAY_CARDS 6
 
 // the topics of the help file (tools/ess3dman.py): control i's is
+// RISE RATE's ratio, a readout of its own in RISE RATE's row, between the
+// rise's speed and the slider
+#define LAY_RATIO_X 121
+#define LAY_RATIO_W 29
+
 // LAY_TOPIC_CTL + i, and block i's of the diagram LAY_TOPIC_BLOCK + i
 #define LAY_TOPIC_CTL 100
 #define LAY_TOPIC_BLOCK 200

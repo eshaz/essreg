@@ -1,60 +1,38 @@
 /*
  * The 3-D panel: its state, its drawing and its answers to input, whatever
-
- * * the system it runs on. A back end hands it the Spatializer's registers,
- *
+ * the system it runs on. A back end hands it the Spatializer's registers,
  * the effect's live gain and the input, draws what it says is dirty, and
- *
  * writes the registers it says changed to the chip.
  *
  * Notes:
  *
- * An input
- * that sets a register answers PANEL_REGS at once, and
- * panel_changed() says
- * which registers to write: the panel keeps no timer
- * and defers nothing. The
- * answer also has PANEL_REDRAW, with only the
- * control's row dirty, and
- * PANEL_MODEL, since the graphs and their readouts
- * now show the registers
- * before the change. A back end calls panel_model()
- * once no more input
- * waits, which works the model out and makes the graphs
- * dirty, so that they
- * follow a drag or the wheel, and a slow machine leaves
- * out steps of the
- * graphs rather than of the input; drawing a graph works
- * it out too.
- *
+ * An input that sets a register answers PANEL_REGS at once, and
+ * panel_changed() says which registers to write: the panel keeps no timer
+ * and defers nothing. The answer also has PANEL_REDRAW, with only the
+ * control's row dirty, and PANEL_MODEL, since the graphs and the peak's
+ * readouts now show the registers before the change. A back end calls
+ * panel_model() once no more input waits, which works the model out and
+ * makes dirty what shows the parts that changed, so that the graphs follow
+ * a drag or the wheel, and a slow machine leaves out steps of the graphs
+ * rather than of the input. Drawing a graph or the peak's readouts works
+ * the model out too, and makes dirty the rest of what shows those parts,
+ * so keep calling panel_dirty() after a draw until it says 0.
  *
  * The live gain is mixer register 5Eh, which the chip counts in steps of
- *
  * 0.1875 dB up to 4 times 52h, its full gain. The limit moves it down and
- *
  * up, and a reset starts it from 0. A back end reads it every 100 ms or so
- *
  * and hands it over with panel_set_live().
  *
- * The wheel moves the slider
- * under the pointer one step a notch, adding
- * up parts of a notch from a
- * smooth wheel until they make a step.
+ * The wheel moves the slider under the pointer one step a notch, adding up
+ * parts of a notch from a smooth wheel until they make a step.
  *
- * The help of the part under the
- * pointer shows once the pointer rests on
- * it, while TIPS is ticked, and with
- * F1 for the focused control either
- * way. Each block of the signal-flow
- * diagram has help of its own. F1 while
- * a part's help shows hides it and
- * answers PANEL_MANUAL, for the manual's
- * topic of that part, which a back
- * end opens where it can (WinHelp in
- * Windows). TIPS is the user's, not the
- * chip's: the back end sets it with
- * panel_set_tips() and keeps it when an
- * input answers PANEL_PREFS.
+ * The help of the part under the pointer shows once the pointer rests on
+ * it, while TIPS is ticked, and with F1 for the focused control either
+ * way. Each block of the signal-flow diagram has help of its own. F1 while
+ * a part's help shows hides it and answers PANEL_MANUAL, for the manual's
+ * topic of that part, which a back end opens where it can (WinHelp in
+ * Windows). TIPS is the user's, not the chip's: the back end sets it with
+ * panel_set_tips() and keeps it when an input answers PANEL_PREFS.
  *
  * (c) 2026 Ethan Halsall
  * <ethan.s.halsall@gmail.com>
@@ -187,7 +165,8 @@ int panel_reduction(const struct panel *p);
 // 1 while the limit is on and holds the gain down
 int panel_active(const struct panel *p);
 
-// draws what of the panel meets g's clip
+// draws what of the panel meets g's clip, which may make more of it dirty
+// (see the notes)
 void panel_draw(struct panel *p, struct gfx *g);
 
 // takes an input: PANEL_* for what came of it
@@ -204,8 +183,8 @@ int panel_dirty(struct panel *p, s16 *x, s16 *y, s16 *w, s16 *h);
 // x, y, w, h to draw again, such as what a display lost
 void panel_mark(struct panel *p, s16 x, s16 y, s16 w, s16 h);
 
-// works out the graph's model if it is out of date: PANEL_REDRAW and the
-// graph's area dirty when it did, 0 when there was nothing to do
+// works out the model if it is out of date: PANEL_REDRAW, with what shows
+// the parts that changed dirty, when it did, 0 when there was nothing to do
 int panel_model(struct panel *p);
 
 // where the help of the control under the pointer shows, if it does, or

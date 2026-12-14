@@ -532,16 +532,19 @@ tools/wineshot.sh run ess3d.exe /sim tray
   and the graphs follow a drag or the wheel and a slow machine leaves out
   steps of them, never of the input. The model works out only the parts
   whose registers changed (`gr_need`), and only the graphs that show them
-  are drawn again. The controls sit in rows that the arrow keys follow, and
-  the three graphs (frequency, the limit's levels, the limit over time) show
-  at once. The signal-flow diagram (`w_flow`) draws the effect as measured,
-  every block where SPATIALIZER.md's "How the processor works" puts it: both
-  matrices take both inputs, *Level* is the gain after the band-pass, and
-  the limit is the loop that moves that gain from the side out and the mid
-  as the converter (*A/D*) samples the output, never a stage of the sound.
-  Each control's help is its text in `layout.c`, and each block of the
-  diagram has its own in `lay_flow_tips` (its box in `widget.c`, `WF_*`),
-  saying what the part does and shows, its curves, lit areas and lit blocks
+  are drawn again. Drawing works the model out only for a band that shows
+  it, a graph or the peak's readouts, and then marks the rest of what shows
+  the parts it worked out, so a back end draws until `panel_dirty()` says 0.
+  The controls sit in rows that the arrow keys follow, and the three graphs
+  (frequency, the limit's levels, the limit over time) show at once. The
+  signal-flow diagram (`w_flow`) draws the effect as measured, every block
+  where SPATIALIZER.md's "How the processor works" puts it: both matrices
+  take both inputs, *Level* is the gain after the band-pass, and the limit
+  is the loop that moves that gain from the side out and the mid as the
+  converter (*A/D*) samples the output, never a stage of the sound. Each
+  control's help is its text in `layout.c`, and each block of the diagram
+  has its own in `lay_flow_tips` (its box in `widget.c`, `WF_*`), saying
+  what the part does and shows, its curves, lit areas and lit blocks
   included. `tools/uitips.py` writes them into the manual
   ([ESS3D.md](docs/ESS3D.md#the-parts-of-the-panel)), and
   `tools/ess3dman.py` into the help file and the man page, a topic each,

@@ -112,17 +112,19 @@ const struct lay_ctl lay_ctls[L_COUNT] = {
    "Adds a fixed level, in dBFS, to both of the limit's levels, so that "
    "quiet passages keep more width (5Ah). At none, the levels follow the "
    "mid alone."},
-  {LK_SLIDER, TS_RATES, S3DM_R58, 0, 4, S3DM_T_FALL_RATE, 6, 0, 4, 294, 231,
-   16, 121, 294, 113, 16, 66, 52, "FALL RATE",
-   "Sets the limit's attack, how fast it lowers the gain: 258.4 dB a "
-   "second over n + 1, for n in 58h bits 3 to 0, fastest at the left. The "
-   "release follows it, as RISE RATE is a fraction of it."},
-  {LK_SLIDER, TS_RATES, S3DM_R58, 4, 4, S3DM_T_RISE_RATE, 7, 0, 4, 310, 231,
-   16, 121, 310, 113, 16, 66, 52, "RISE RATE",
-   "Sets the limit's release as a fraction of the attack: the gain comes "
-   "back at the fall rate divided by this setting plus 1 (58h bits 7 to "
-   "4). Its readout therefore moves with FALL RATE, while the setting "
-   "itself stays put."},
+  {LK_SLIDER, TS_RATES, S3DM_R58, 0, 4, S3DM_T_FALL_RATE, 6, 0, 4, 294, 231, 16,
+   121, 294, 113, 16, 66, 52, "FALL RATE",
+   "Sets how fast the limit lowers the gain while the side out is over "
+   "FALL LEVEL: 258.4 dB a second over n + 1, for n in 58h bits 3 to 0, "
+   "fastest at the left. With the limit on, the effect also fades in at "
+   "this speed after a reset, and RISE RATE is a ratio of it."},
+  {LK_SLIDER, TS_RATES, S3DM_R58, 4, 4, S3DM_T_RISE_RATE, 7, 0, 4, 310, 231, 16,
+   153, 310, 81, 16, 66, 52, "RISE RATE",
+   "Sets how fast the limit raises the gain again after a fall, once the "
+   "side out is under RISE LEVEL, as a ratio of the fall from 1:1 to 1:16: "
+   "the chip derives it from the fall's clock, dividing that by 58h bits 7 "
+   "to 4 plus 1. Its readouts show the rise in dB a second, which FALL "
+   "RATE moves too, and the ratio."},
   {LK_BUTTON, TS_COUNT, 0, 0, 0, -1, 0, 2, 176, 52, 58, 14, 176, 52, 58, 14, 0,
    0, "DEFAULTS",
    "Puts back ESS's settings: LEVEL at the top, MONITOR off, LIMIT off, "

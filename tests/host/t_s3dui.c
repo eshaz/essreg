@@ -270,6 +270,16 @@ static void test_glyphs(void) {
     }
   }
   CHECK_EQ(n, 0);
+  // RISE RATE's ratio, 1:1 to 1:16, in its 7-segment cells with the colon,
+  // with no cell to spare: a cell is 7 pixels on
+  for (n = 0, v = 1; v <= 16; v++) {
+    sprintf(b, "1:%d", v);
+    k = w_lcd_width(b);
+    CHECK(k > 0);
+    if (k > n)
+      n = k;
+  }
+  CHECK(n <= LAY_RATIO_W && n + 7 > LAY_RATIO_W);
 }
 
 // every help shows whole within the panel, above the status strip, the
@@ -753,15 +763,16 @@ static void test_live(void) {
 // the dirty area holds some of them
 static int (*act)(struct panel *);
 
-// 1 when x, y, w, h meets a control that shows the model
+// 1 when x, y, w, h meets a control that shows the model: a graph or the
+// peak's readouts
 static int meets_model(int x, int y, int w, int h) {
   int i;
 
   for (i = 0; i < L_COUNT; i++) {
     const struct lay_ctl *c = &lay_ctls[i];
 
-    if ((c->kind == LK_GRAPH || c->kind == LK_LCD) && x < c->x + c->w &&
-        x + w > c->x && y < c->y + c->h && y + h > c->y)
+    if ((c->kind == LK_GRAPH || i == L_PEAK || i == L_GAIN || i == L_DELAY) &&
+        x < c->x + c->w && x + w > c->x && y < c->y + c->h && y + h > c->y)
       return 1;
   }
   return 0;
@@ -807,6 +818,15 @@ static int a_notch(struct panel *p) { return wheel_on(p, L_LEVEL, -UI_NOTCH); }
 static int a_fall(struct panel *p) {
   return wheel_on(p, L_FALL_RATE, UI_NOTCH);
 }
+// a band of the peak's readouts drawn before panel_model(), which works the
+// model out there: the graphs that changed must follow
+static int a_fall_peak(struct panel *p) {
+  const struct lay_ctl *c = &lay_ctls[L_PEAK];
+  int r = wheel_on(p, L_FALL_RATE, UI_NOTCH);
+
+  panel_mark(p, c->x, c->y, c->w, c->h);
+  return r;
+}
 static int a_fixed(struct panel *p) {
   return wheel_on(p, L_FIXED_LEVEL, -UI_NOTCH);
 }
@@ -839,13 +859,18 @@ static void test_dirty(void) {
   static const struct {
     int (*act)(struct panel *);
     const char *what;
-  } acts[] = {
-      {a_notch, "a notch of LEVEL"},       {a_fall, "a notch of FALL RATE"},
-      {a_fixed, "a notch of FIXED LEVEL"}, {a_power, "the power"},
-      {a_live, "the live gain"},           {a_hover, "the pointer"},
-      {a_monitor, "the monitor"},          {a_down, "an arrow down"},
-      {a_right, "an arrow right"},         {a_tips, "TIPS"},
-      {a_block, "the pointer on a block"}};
+  } acts[] = {{a_notch, "a notch of LEVEL"},
+              {a_fall, "a notch of FALL RATE"},
+              {a_fall_peak, "FALL RATE, then the peak's readouts drawn"},
+              {a_fixed, "a notch of FIXED LEVEL"},
+              {a_power, "the power"},
+              {a_live, "the live gain"},
+              {a_hover, "the pointer"},
+              {a_monitor, "the monitor"},
+              {a_down, "an arrow down"},
+              {a_right, "an arrow right"},
+              {a_tips, "TIPS"},
+              {a_block, "the pointer on a block"}};
   struct panel p;
   int s, k;
 
@@ -856,6 +881,31 @@ static void test_dirty(void) {
       act = acts[k].act;
       CHECK_EQ(dirty_ok(&p, acts[k].what), 0);
     }
+}
+
+// the readouts that show no model, the output's, AUTO's and RELEASE, drawn
+// before panel_model() as a stream's frame comes in a drag: the model waits
+// for panel_model(), so that a slow machine leaves out steps of it
+static void test_model_waits(void) {
+  static const int ids[] = {L_OUT_PEAK, L_WIDTH, L_AUTO_STATE};
+  struct panel p;
+  s16 x, y, w, h;
+  int k;
+
+  setup(&p, &states[0]);
+  draw(&p, whole, H, 0);
+  while (panel_dirty(&p, &x, &y, &w, &h))
+    ;
+  CHECK(wheel_on(&p, L_FALL_RATE, UI_NOTCH) & PANEL_MODEL);
+  for (k = 0; k < (int)(sizeof(ids) / sizeof(ids[0])); k++) {
+    const struct lay_ctl *c = &lay_ctls[ids[k]];
+
+    panel_mark(&p, c->x, c->y, c->w, c->h);
+  }
+  while (panel_dirty(&p, &x, &y, &w, &h))
+    draw_rect(&p, other, x, y, w, h);
+  CHECK(memcmp(p.gr.reg, p.reg, S3DM_REGS) != 0);
+  CHECK_EQ(panel_model(&p), PANEL_REDRAW);
 }
 
 // the peak the model finds is the most power of the whole scan, a 48th of
@@ -1259,6 +1309,7 @@ int main(int argc, char **argv) {
   test_arrows();
   test_live();
   test_dirty();
+  test_model_waits();
   test_stream();
   test_scope_clip();
   test_auto();

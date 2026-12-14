@@ -26,9 +26,11 @@ static int view_of(int i) {
   return i == L_GR_LIMIT ? GR_LIMIT : i == L_GR_TIME ? GR_TIME : GR_FREQ;
 }
 
-// 1 when control i shows the model: a graph or a readout of it
+// 1 when control i shows the model: a graph or the peak's readouts, the
+// only readouts that read it
 static int shows_model(int i) {
-  return lay_ctls[i].kind == LK_GRAPH || lay_ctls[i].kind == LK_LCD;
+  return lay_ctls[i].kind == LK_GRAPH || i == L_PEAK || i == L_GAIN ||
+         i == L_DELAY;
 }
 
 static int power_on(const struct panel *p) {
@@ -226,6 +228,13 @@ static void auto_text(const struct panel *p, char *b, unsigned size) {
 }
 
 // what control i reads out
+// RISE RATE's ratio to the fall: 1:(h + 1), for h in 58h bits 7:4
+static void ratio(const struct panel *p, char *b, unsigned size) {
+  char n[12];
+
+  join(b, size, "1:", fixed(n, (p->reg[S3DM_R58] >> 4) + 1, 0, 0), "");
+}
+
 static void readout(struct panel *p, int i, char *b, unsigned size) {
   char n[12];
 
@@ -534,6 +543,10 @@ static void control(struct gfx *g, struct panel *p, int i) {
              st & W_DIM ? C_FACE_LO : C_INK);
     readout(p, i, b, sizeof(b));
     w_lcd(g, c->lx, (s16)(c->y + 1), c->lw, b, st & W_DIM);
+    if (i == L_RISE_RATE) {
+      ratio(p, b, sizeof(b));
+      w_lcd(g, LAY_RATIO_X, (s16)(c->y + 1), LAY_RATIO_W, b, st & W_DIM);
+    }
     w_slider(g, c->ax, c->ay, c->aw, v, panel_vmax(i), c->sect, st);
     break;
   case LK_LCD:
@@ -806,24 +819,14 @@ int panel_dirty(struct panel *p, s16 *x, s16 *y, s16 *w, s16 *h) {
   return 0;
 }
 
-// works out what every graph needs: 1 when some of it was out of date
+// works out what every graph needs, and marks only what shows the parts
+// worked out: the peak's readouts and marker, the curves, the limit's
+// levels and the step; their GR_HAVE_* bits
 static int need_model(struct panel *p) {
   int v, did = 0;
 
   for (v = 0; v < GR_VIEWS; v++)
     did |= gr_need(&p->gr, p->reg, v);
-  return did;
-}
-
-int panel_model(struct panel *p) {
-  int v, did = 0;
-
-  for (v = 0; v < GR_VIEWS; v++)
-    did |= gr_need(&p->gr, p->reg, v);
-  if (!did)
-    return 0;
-  // only what shows the parts worked out: the peak's readouts and marker,
-  // the curves, the limit's levels and the step
   if (did & GR_HAVE_PEAK) {
     mark_ctl(p, L_PEAK);
     mark_ctl(p, L_GAIN);
@@ -835,8 +838,10 @@ int panel_model(struct panel *p) {
     mark_ctl(p, L_GR_LIMIT);
   if (did & GR_HAVE_TIME)
     mark_ctl(p, L_GR_TIME);
-  return PANEL_REDRAW;
+  return did;
 }
+
+int panel_model(struct panel *p) { return need_model(p) ? PANEL_REDRAW : 0; }
 
 // 1 when g's clip lies within control i's cell
 static int clip_in(const struct gfx *g, int i) {
@@ -857,7 +862,8 @@ void panel_draw(struct panel *p, struct gfx *g) {
     return;
   }
 
-  // the model only for a band that shows it
+  // the model only for a band that shows it, which marks the rest of what
+  // shows the parts it worked out, so that none stays behind the registers
   for (i = 0; i < L_COUNT; i++)
     if (shows_model(i) && gfx_meets(g, lay_ctls[i].x, lay_ctls[i].y,
                                     lay_ctls[i].w, lay_ctls[i].h)) {

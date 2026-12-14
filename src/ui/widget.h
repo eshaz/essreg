@@ -78,11 +78,14 @@ void w_power(struct gfx *g, s16 cx, s16 cy, s16 r, int st);
 // a light around cx, cy, 5 pixels across, of color lit or dark
 void w_led(struct gfx *g, s16 cx, s16 cy, u8 lit, u8 dark, int on);
 
-// a readout W_LCD_H high: text's number in 7-segment cells, and what comes
-// before the number over its unit in the tiny font at the right
+// a readout W_LCD_H high: text's number in as many 7-segment cells as w
+// holds, up to W_LCD_CELLS, a point or a colon after a cell as text has it
+// ("1:10"), and what comes before the number over its unit in the tiny font
+// at the right
 void w_lcd(struct gfx *g, s16 x, s16 y, s16 w, const char *text, int st);
 
-// the width w_lcd needs for text, or 0 if a character of it can't be shown
+// the narrowest w that shows text whole in w_lcd, or 0 if a character of it
+// can't be shown
 s16 w_lcd_width(const char *text);
 
 // a bar of segments in a readout's glass, v of vmax lit from the left

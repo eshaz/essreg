@@ -152,26 +152,28 @@ Turn MONITOR on, so that you hear only what the effect adds. Move LEVEL until th
 .IP 4. 4
 If wide passages now overwhelm the middle, turn the limit on. Lower FALL LEVEL until the limit holds them back, which REDUCTION shows, and set RISE LEVEL a little below it.
 .IP 5. 4
-Set the limit's attack with FALL RATE, and with RISE RATE how many times more slowly the width returns, as The limit's attack and release explains. A slow return keeps the stereo image steady.
+Set how fast the limit pulls the width down with FALL RATE, and with RISE RATE's ratio how many times more slowly the width returns, as The limit's fall and rise explains. A slow return keeps the stereo image steady.
 .IP 6. 4
 Raise FIXED LEVEL to keep more width in quiet passages.
-.SS "The limit's attack and release"
+.SS "The limit's fall and rise"
 .PP
-The limit moves the effect's gain as a compressor does. FALL RATE is its attack, the speed at which it pulls the gain down once the side out grows too strong, and RISE RATE is its release, the speed at which the gain returns once the side has fallen back. Both move the gain in straight slopes, measured in dB a second, and the release begins as soon as the side drops, without any hold time.
+The limit moves the effect's gain as a compressor does. FALL RATE is the speed at which it pulls the gain down once the side out grows too strong, a compressor's attack, and RISE RATE the speed at which the gain returns once the side has fallen back, its release. Both move the gain in straight slopes, measured in dB a second, and the rise begins as soon as the side drops, without any hold time.
 .PP
-RISE RATE doesn't set a speed of its own. It sets how many times slower the release is than the attack, from 1 to 16 times, because the chip derives the release by dividing the attack's clock once more. Moving FALL RATE therefore changes both speeds while their ratio stays, and the readout of RISE RATE, which shows the release in dB a second, moves with it. Recordings of the chip's output confirm this: settings that differ in both halves but give the same release do rise at the same speed.
+RISE RATE doesn't set a speed of its own. It sets how many times slower the rise is than the fall, from 1 to 16 times, because the chip derives the rise's clock by dividing the fall's once more, and its second readout shows that ratio, from 1:1 to 1:16. Its first readout, under FALL RATE's, shows the speed that the two give together in dB a second, and it follows either slider: moving FALL RATE changes both speeds while the ratio stays. Recordings of the chip's output confirm this: settings that differ in both halves but give the same rise speed do rise alike.
+.PP
+RISE RATE's speed is only that of the rise after a fall. Every other rise runs at FALL RATE's speed: the effect fading in after a reset, and the gain coming back after a write of LEVEL, which ends the slow rise, even when it writes the value LEVEL already has. AUTO writes LEVEL as it steers, so while it moves the effect, the gain comes back at FALL RATE's speed.
 .PP
 ESS's setting and three others, as the readouts show them:
 .IP \(bu 2
-ESS's 94h: an attack of 51.7 dB a second, and a release 10 times slower, at 5.17 dB a second. The limit pulls the effect down 10 dB in 0.2 s and brings it back in 1.9 s.
+ESS's 94h: FALL RATE at 51.7 dB a second and RISE RATE at 1:10, a rise of 5.17 dB a second. The limit pulls the effect down 10 dB in 0.2 s and brings it back in 1.9 s.
 .IP \(bu 2
-49h: half that attack, 25.8 dB a second, and a release 5 times slower, which comes to the same 5.17 dB a second.
+49h: half that fall, 25.8 dB a second, at 1:5, which comes to the same rise of 5.17 dB a second.
 .IP \(bu 2
-F0h: the fastest attack, 258 dB a second, with a release 16 times slower, at 16.2 dB a second. An attack this fast overshoots by about 1.3 dB, because the limit's detector reacts a few milliseconds late.
+F0h: the fastest fall, 258 dB a second, at 1:16, for a rise of 16.2 dB a second. A fall this fast overshoots by about 1.3 dB, because the limit's detector reacts a few milliseconds late.
 .IP \(bu 2
-0Fh: the slowest attack, 16.2 dB a second, with a release just as fast.
+0Fh: the slowest fall, 16.2 dB a second, at 1:1, for a rise just as fast.
 .PP
-\fBess3d reg 58 94\fR sets both at once: the attack in the low digit and the ratio in the high one.
+\fBess3d reg 58 94\fR sets both at once: the fall in the low digit, and in the high one the ratio's second number less 1.
 .SS "Watching the output"
 .PP
 The last section of the panel shows what the processor puts out. The ES1869 samples the 3-D processor's left and right output on the effect's own 22 kHz clock, for the limit's level detectors, and mixer register 5Eh reads those samples back while 5Ch bit 5 is set. ess3d reads a burst of them up to 25 times a second while the panel shows. It sets the bit for the burst alone and clears it after, so the sound never changes, and other programs still find the effect's gain at 5Eh. STREAM switches the reading off, and ess3d keeps the switch as you leave it, beside TIPS.
@@ -338,10 +340,10 @@ The gain rises while the side out is below this level, which is set against the 
 Adds a fixed level, in dBFS, to both of the limit's levels, so that quiet passages keep more width (5Ah). At none, the levels follow the mid alone.
 .TP
 \fBFall rate\fR
-Sets the limit's attack, how fast it lowers the gain: 258.4 dB a second over n + 1, for n in 58h bits 3 to 0, fastest at the left. The release follows it, as RISE RATE is a fraction of it.
+Sets how fast the limit lowers the gain while the side out is over FALL LEVEL: 258.4 dB a second over n + 1, for n in 58h bits 3 to 0, fastest at the left. With the limit on, the effect also fades in at this speed after a reset, and RISE RATE is a ratio of it.
 .TP
 \fBRise rate\fR
-Sets the limit's release as a fraction of the attack: the gain comes back at the fall rate divided by this setting plus 1 (58h bits 7 to 4). Its readout therefore moves with FALL RATE, while the setting itself stays put.
+Sets how fast the limit raises the gain again after a fall, once the side out is under RISE LEVEL, as a ratio of the fall from 1:1 to 1:16: the chip derives it from the fall's clock, dividing that by 58h bits 7 to 4 plus 1. Its readouts show the rise in dB a second, which FALL RATE moves too, and the ratio.
 .TP
 \fBDefaults\fR
 Puts back ESS's settings: LEVEL at the top, MONITOR off, LIMIT off, and the limit's levels and rates as ESS's drivers set them.

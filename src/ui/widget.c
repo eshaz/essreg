@@ -191,6 +191,7 @@ struct lcdtext {
   char pre[8], unit[8];
   char cell[W_LCD_CELLS];
   u8 dp; // the cells with a point after them, cell 0 in bit 0
+  u8 cl; // and with a colon after them, as in a ratio
   s16 n; // cells used, right-aligned
 };
 
@@ -271,7 +272,7 @@ static int lcd_parse(const char *s, struct lcdtext *t) {
   while (s[len])
     len++;
   t->n = 0;
-  t->dp = 0;
+  t->dp = t->cl = 0;
   t->pre[0] = t->unit[0] = 0;
   // where the number starts: a digit, or a sign or point before one
   for (i = 0; i < len; i++)
@@ -296,11 +297,14 @@ static int lcd_parse(const char *s, struct lcdtext *t) {
     i++;
   else if (s[i] == '-')
     t->cell[t->n++] = s[i++];
-  for (; i < len && (isnum(s[i]) || s[i] == '.'); i++) {
-    if (s[i] == '.') {
-      if (!t->n || t->dp >> (t->n - 1) & 1)
+  for (; i < len && (isnum(s[i]) || s[i] == '.' || s[i] == ':'); i++) {
+    if (s[i] == '.' || s[i] == ':') {
+      if (!t->n || (t->dp | t->cl) >> (t->n - 1) & 1)
         return 0;
-      t->dp = (u8)(t->dp | 1 << (t->n - 1));
+      if (s[i] == '.')
+        t->dp = (u8)(t->dp | 1 << (t->n - 1));
+      else
+        t->cl = (u8)(t->cl | 1 << (t->n - 1));
     } else if (t->n >= W_LCD_CELLS) {
       return 0;
     } else {
@@ -335,6 +339,13 @@ static void digit(struct gfx *g, s16 x, s16 y, u8 s, u8 c) {
     gfx_pixel(g, (s16)(x + DIG_W + 1), (s16)(y + DIG_H - 1), c);
 }
 
+// the cells a readout w wide holds before a unit uw wide, up to W_LCD_CELLS
+static s16 lcd_cells(s16 w, s16 uw) {
+  s16 n = (s16)((w - 2 * LCD_PAD - 2 - uw) / DIG_ADV);
+
+  return n > W_LCD_CELLS ? W_LCD_CELLS : n < 0 ? 0 : n;
+}
+
 s16 w_lcd_width(const char *text) {
   struct lcdtext t;
   s16 uw, pw;
@@ -345,7 +356,7 @@ s16 w_lcd_width(const char *text) {
   pw = font_width(&font_tiny, t.pre);
   if (pw > uw)
     uw = pw;
-  return (s16)(2 * LCD_PAD + W_LCD_CELLS * DIG_ADV + 2 + uw);
+  return (s16)(2 * LCD_PAD + t.n * DIG_ADV + 2 + uw);
 }
 
 // a readout's frame: sunken into the face, a dark rim and the glass
@@ -358,7 +369,7 @@ static void glass(struct gfx *g, s16 x, s16 y, s16 w, s16 h) {
 
 void w_lcd(struct gfx *g, s16 x, s16 y, s16 w, const char *text, int st) {
   struct lcdtext t;
-  s16 uw, pw, ux, cx, cy = (s16)(y + 2), i, k;
+  s16 uw, pw, ux, cx, cy = (s16)(y + 2), i, k, nc;
   u8 lit = st & W_DIM ? C_LCD_DIM : C_LCD_ON, s;
 
   if (!gfx_meets(g, x, y, w, W_LCD_H))
@@ -371,14 +382,19 @@ void w_lcd(struct gfx *g, s16 x, s16 y, s16 w, const char *text, int st) {
   if (pw > uw)
     uw = pw;
   ux = (s16)(x + w - LCD_PAD - uw);
-  cx = (s16)(ux - 2 - W_LCD_CELLS * DIG_ADV);
-  for (i = 0; i < W_LCD_CELLS; i++) {
-    k = (s16)(i - (W_LCD_CELLS - t.n));
+  nc = lcd_cells(w, uw);
+  cx = (s16)(ux - 2 - nc * DIG_ADV);
+  for (i = 0; i < nc; i++) {
+    k = (s16)(i - (nc - t.n));
     s = 0;
     if (k >= 0)
       s = (u8)(segs(t.cell[k]) | (t.dp >> k & 1 ? 0x80 : 0));
     digit(g, (s16)(cx + i * DIG_ADV), cy, (u8)(~s & 0xFF), C_LCD_GHOST);
     digit(g, (s16)(cx + i * DIG_ADV), cy, s, lit);
+    if (k >= 0 && t.cl >> k & 1) {
+      gfx_pixel(g, (s16)(cx + i * DIG_ADV + DIG_W + 1), (s16)(cy + 2), lit);
+      gfx_pixel(g, (s16)(cx + i * DIG_ADV + DIG_W + 1), (s16)(cy + 6), lit);
+    }
   }
   // what comes before the number over the unit, or the unit at the foot
   font_draw(g, &font_tiny, ux, cy, t.pre, lit);
