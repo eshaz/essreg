@@ -1,9 +1,10 @@
 # The 3-D effect (Spatializer)
 
 This page describes what the ES1869's 3-D effect is, where its registers
-come from, what the undocumented ones do and how its processor works.
-[S3DMEASURE.md](S3DMEASURE.md) describes how `ess3d measure` and the Linux
-tools measured it on two cards, and what each showed.
+come from, what the undocumented ones do, how its processor works and why it
+has no delay line. [S3DMEASURE.md](S3DMEASURE.md) describes how
+`ess3d measure` and the Linux tools measured it on two cards, and what each
+showed.
 
 ## In short
 
@@ -55,6 +56,16 @@ the processor works](#how-the-processor-works)):
 * With music, the middle (bass, drums, vocal) never changes; the limit's two
   levels decide when the wide instruments get the boost, and with both low
   it follows the vocal, the M above 450 Hz.
+* With 5Ch bit 5 set, 5Eh reads the processor's output itself instead of the
+  counter: its left and right as the limit's own converter samples them,
+  22049.5 times a second, which ess3d's panel shows on a goniometer and
+  meters and which its AUTO steers from.
+* A fit of every measurement of this card puts the band-pass's poles at 333
+  and 600 Hz, in a continuous filter that lags its input by 5 us, and finds
+  the attenuator made of eight sections, flat in frequency, that the
+  counter's bits switch. Nothing in the path holds the sound longer, so the
+  effect has no delay line, and no echo or reverberation of its own ([No
+  delay line](#no-delay-line)).
 
 essctl, `ess3d` and the tray panel can set every one of these registers.
 essctl and the panel show each value with what it does, from the card's
@@ -269,6 +280,57 @@ found through a search engine, describes a *Double Detect and Protect*
 circuit that turns the effect down when the level and the stereo difference
 are both high. That circuit is a limiter of the effect.
 
+## No delay line
+
+Desper's patents put a delay in the difference signal's path, and older
+patents of the same family a bucket-brigade delay line, so whether the
+ES1869 hides a delay network, perhaps with a modulated clock and feedback
+for a reverberation, needed an answer. The documents and the measurements
+both say that it doesn't.
+
+* US 5,412,731 has one delay in each embodiment's path: "digital delay 96"
+  in FIG. 5, set by hand with a knob that "is called 'the dimension
+  control'", with no length, clock or modulation given and no line feeding
+  it back. Its claims let the 300 Hz high-pass itself be the "delay means",
+  and its continuation, US 5,896,456, claims a "frequency-dependent delay
+  means ... to produce a phase-shifted signal".
+* Joel Cohen's US 4,308,423 (1981) and US 4,355,203 (1982), which ESS's
+  ES938 data sheet marks beside Desper's patent, clock a bucket-brigade line
+  by hand to delay the difference signal by 0.1 to 1 ms and cancel the
+  crosstalk between the speakers, and US 4,355,203 adds a compressor before
+  the line and an expander after it. Every line feeds forward. Cohen's US
+  4,283,600, which US 5,412,731 cites, builds a concert hall from
+  bucket-brigade delays, and in it recirculation "is scrupulously avoided".
+* Desper's later filings shrink the delay until a filter replaces it. WO
+  94/16538 (1993) makes the delay optional, and its single-chip version has
+  only a band-pass and that band-pass's phase delay. WO 98/54927 (1998)
+  draws the circuit of the licensed chips: a subtractor, a 500 Hz band-pass
+  of internal resistors and external capacitors that "also introduces a
+  delay", a VCA, an adder and two RMS detectors, with no delay line and no
+  clock. The ES1869's measured block has the same structure, with a second
+  pole on the band-pass and a counter in place of the VCA's control voltage.
+* The only modulated delay in the family, in US 6,307,941 (Spatializer's
+  N-2-2), is a crosstalk-cancelling delay of a DSP algorithm, which ESS
+  licensed in 1997, but the ES1869's measured path holds no delay of that
+  size.
+
+ESS's data sheets call the 3-D processor an analog subsystem and give the
+ES1869 one 0.047 uF capacitor for it (CAP3D) and no memory for audio, and
+the ES938's pins match Matsushita's analog AN7395 of the time function for
+function. The measurements agree with them. The effect's added response lies
+in its first 5 ms, and from there to 600 ms the response stays 60 to 85 dB
+down, at the noise. Its group delay of 0.35 ms at 450 Hz is the band-pass's
+phase delay, and with the limit off 54h to 5Ah change nothing at any value.
+The chip's one clock, its one feedback loop and its one hysteresis all
+belong to the limit ([How the processor works](#how-the-processor-works)),
+and the processor fed its own output again through the card's converters
+rings like an oscillator instead of echoing ([Feedback through the
+converters](S3DMEASURE.md#feedback-through-the-converters)). Whether the
+band-pass is a continuous-time filter or a switched-capacitor one clocked at
+a few hundred kilohertz is still open: the fit's lag of 5 us and the lack of
+a zero in the treble fit both, and rule out a path sampled at the 22 kHz
+clock.
+
 ## What the undocumented bits and registers do
 
 No document describes these bits and registers. Each item gives the evidence
@@ -396,32 +458,46 @@ output ([The Armada's card](S3DMEASURE.md#the-armadas-card)).
   (L - R) / 2 and puts L = M + S and R = M - S back together. In stereo it
   leaves the M as it is, within 0.05 dB on both cards.
 * **The band-pass** (measured). A copy of the S goes through a band-pass
-  with two real poles, near 380 and 540 Hz on one card and 368 and 551 Hz on
-  the Armada's, so its peak is near 450 Hz, and lags the S by 4 to 5 us. The
-  copy is added to the S: the S out is S + g B(S), which the Armada's card
+  with a zero at 0 Hz and two real poles. A fit of all the Armada's takes,
+  131 segments that it leaves at their noise floor, puts the poles at 333
+  and 600 Hz (Q 0.48), with no zero in the treble, as a continuous filter
+  has, and the copy's peak 16.7 dB over the S at 447 Hz with 52h at 3Fh.
+  Earlier fits of fewer takes put the poles near 380 and 540 Hz on one card
+  and at 368 and 551 Hz on the Armada's, with the same centre, and between
+  takes the Q moves by 0.7 percent while the centre and the peak stay.
+  Besides the band-pass's own phase, the copy lags the S by 5.3 us. The copy
+  is added to the S: the S out is S + g B(S), which the Armada's card
   follows to within 0.4 dB from 20 Hz to 16 kHz. This is the high-pass of
   Desper's patent, with a second pole that keeps the copy out of the treble.
-* **The gain** (measured). g is an attenuator in steps of 0.1875 dB, set by
-  an 8-bit counter that mixer register 5Eh reads back (also at 5Fh, DEh and
-  DFh). The counter's full value is 4 times 52h, so each step of 52h is 0.75
-  dB, and at 52h = 3Fh the copy is +16.6 to +16.8 dB at its peak. On the
-  Armada's card the step from 20h to 1Fh is 1.3 dB, the top bit of 52h being
-  0.55 dB off. The counter at 0 leaves the copy 47 dB under its full gain,
-  about 0.25 dB of boost at the peak: the effect is never quite off while it
-  runs. 5Eh can't be written.
+* **The gain** (measured). g is an attenuator that an 8-bit counter sets,
+  which mixer register 5Eh reads back (also at 5Fh, DEh and DFh). Its eight
+  sections, one for each bit of the counter, take off 0.186, 0.386, 0.756,
+  1.518, 3.029, 6.004, 11.969 and 24.672 dB, the same at every frequency, so
+  a step of the counter is 0.1875 dB on average but not everywhere: the step
+  from 7Fh to 80h is 0.90 dB. The counter's full value is 4 times 52h, so
+  each step of 52h is 0.75 dB on average, and at 52h = 3Fh the copy is +16.6
+  to +16.8 dB at its peak. The step of 52h from 20h to 1Fh is 1.3 to 1.4 dB,
+  because the top section is 0.67 dB larger than the others' sum. The
+  counter at 0 leaves the copy about 48 dB under its full gain, about 0.25
+  dB of boost at the peak, so the effect is never quite off while it runs.
+  5Eh can't be written. Each section adds its own DC offset to the S as it
+  switches, which makes the clicks of a fast change, the largest at the step
+  from 7Fh to 80h.
 * **The clock** (measured). Mixer register 5Ch bit 7 (also 5Dh) toggles at
-  22049.4 Hz, half of the 44.1 kHz family's clock, and the counter steps on
+  22049.5 Hz, half of the 44.1 kHz family's clock, and the counter steps on
   every 16th period of it, 1378.1 times a second at most, which is 258.4 dB
-  a second. Every rate of the effect is that one divided.
+  a second. Every rate of the effect is that one divided. The clock isn't
+  locked to the DAC's: on the Armada the DAC ran 254 ppm off the ratio of
+  48000 to 22050.
 * **Without the limit** (measured). The counter moves to 4 times 52h at
   1378.1 steps a second, up or down, so a change of 52h glides: one step of
   52h takes 2.9 ms, 6 dB about 23 ms and the whole range 183 ms. Every write
   acts at once; nothing needs a reset.
-* **The reset** (measured). 50h bit 2 low, for a few microseconds or for
-  longer, puts the counter to 0, and so does the effect off, 50h bit 3
-  clear, which lets the program through at once. Turning the effect on then
-  fades it in from 0: in 183 ms without the limit, at the fall rate with it
-  (0.92 s with ESS's 94h).
+* **The reset** (measured). 50h bit 2 low puts the counter to 0 at once,
+  from a pulse of 15 us, and so does the effect off, 50h bit 3 clear, which
+  lets the program through at once. Turning the effect on then fades it in
+  from 0: in 183 ms without the limit, at the fall rate with it (0.92 s with
+  ESS's 94h).
 * **The limit** (measured). With 50h bit 0 set, two comparators watch the S
   out against two levels, each 54h's or 56h's value over 91.2 times the M,
   plus 5Ah's fixed part. The counter falls while the S out is over both
@@ -429,13 +505,16 @@ output ([The Armada's card](S3DMEASURE.md#the-armadas-card)).
   rises while it is under 54h's level made 0.5 dB higher, h + 1 times slower
   where h is 58h bits 7:4. All ten values of 58h measured on the Armada's
   card fit these to within 0.5 percent. Between the two levels the counter
-  holds. The S out and the M reach the comparators through high-passes near
+  holds. The comparators work on the processor's output as its own converter
+  samples it at the clock's rate, the words that 5Eh reads with 5Ch bit 5
+  set, because holding those words with 5Ch bit 6 holds the limit's input
+  too. The S out and the M reach the comparators through high-passes near
   420 and 460 Hz and envelopes of a few milliseconds, so the bass hardly
   moves the limit, and a short drum hit is over before the slow rise can
   follow it.
 * **The limit's speeds, an attack and a release** (measured). 58h sets the
   limit's two speeds as a compressor sets its attack and release, except
-  that the release is no speed of its own. The counter's clock, 22049.4 Hz
+  that the release is no speed of its own. The counter's clock, 22049.5 Hz
   over 16, allows at most 1378.1 steps a second. The fall, the attack,
   divides those by n + 1, and the rise, the release, divides the fall's
   steps again by h + 1, so the counter rises once in every (n + 1)(h + 1) of
@@ -453,23 +532,49 @@ output ([The Armada's card](S3DMEASURE.md#the-armadas-card)).
   see are late. That lateness makes a fast attack overshoot: at n = 0 the
   counter falls 1.3 dB under the level it then holds, and creeps back up at
   the release. After a reset with the limit on, the effect fades in at the
-  attack, never at the release. Session 5 measured all of this through the
-  VX Pocket and the counter at once ([The attack and the
+  attack, never at the release. A lowered 52h glides down at the full speed
+  even with the limit on, and a write of 52h, even of the value it holds, or
+  a reset ends a release, so that the gain then rises at the attack's speed.
+  A new 52h starts on the attack's clock, its first step 1 to n + 2 ticks
+  after the write. Session 5 measured all of this through the VX Pocket and
+  the counter at once ([The attack and the
   release](S3DMEASURE.md#the-attack-and-the-release)).
 * **The monitor** (measured). 50h bit 1 feeds the band-pass with the M
-  instead of the S and drops the program's own S to between -20 and -28 dB,
-  so the S out is the processed M alone, +14.3 dB near 500 Hz with 52h =
-  3Fh. Without the limit this is a fixed filter, the same over time and over
-  18 dB of level. With the limit, its gain follows the M's level, and the M
-  around 500 Hz drops with it, by up to 5.7 dB, so in this mode the
-  processed path reaches the M too.
+  instead of the S and drops the program's own S, so the S out is the
+  processed M alone, +14.3 dB near 500 Hz with 52h = 3Fh. What the takes
+  measured of the program's S, 20 to 28 dB under it near the band, is the
+  little M that the louder right channel makes of it, boosted by the
+  band-pass: the fit keeps only 0.00009 of the S itself. The fit gives M' =
+  0.859 M - 0.272 gB(M) and S' = 0.142 M - 0.735 gB(M), with B the same
+  band-pass and no all-pass besides, so the band's part goes to the right
+  inverted and the rest to the left. Without the limit this is a fixed
+  filter, the same over time and over 18 dB of level. With the limit, its
+  gain follows the M's level, and the M around 500 Hz drops with it, by up
+  to 5.7 dB, so in this mode the processed path reaches the M too.
+* **The channels** (measured). The right channel reaches the processor 0.35
+  dB louder than the left and leaves it 0.07 dB quieter, so even mono gives
+  the effect a little S, 34 dB under the M.
+* **The output port** (measured). 5Ch selects what 5Eh reads. With bit 5
+  clear it reads the counter, and with bit 5 set the processor's output,
+  left and right, inverted, as the converter that feeds the limit samples
+  them: each read gives the conversion current at that moment, and the L and
+  R words of a sample are 12 to 16 us apart. Bit 6 holds the words and the
+  limit's input with them, and bits 4:0 keep what is written but change
+  nothing seen ([The output port](S3DMEASURE.md#the-output-port)).
+* **The registers** (measured). 50h keeps bits 3:0 and 52h bits 5:0, whose
+  others read 0, and 54h to 5Ah keep all eight. An odd register reads as the
+  even one under it, and D0h to DFh as 50h to 5Fh. What reads back depends
+  only on the last value written, and no value unlocks anything more.
+* **The clip** (measured). The processor's output clips softly and
+  asymmetrically, its negative swing first, before the master volume: an S
+  at 450 Hz with 52h = 3Fh comes within 1 dB of the clip from about -18 dBFS
+  at the input.
 * **Hypotheses.** The attenuator is most likely a resistor ladder switched
-  by the counter, whose top bit carries the larger error. CAP3D, the
-  ES1869's only pin for the effect, is most likely the band-pass's capacitor
-  or the processed path's coupling capacitor, since the detectors and the
-  gain run on the clock and need none. What the comparators compare is an
-  envelope of each signal, as Desper's patent has rectified sum and
-  difference signals, but its circuit wasn't measured.
+  by the counter, whose top section carries the largest error and the
+  largest offset. CAP3D, the ES1869's only pin for the effect, is most
+  likely the band-pass's capacitor or the processed path's coupling
+  capacitor, since the detectors and the gain run on the clock and need
+  none.
 
 ## Steering from the output
 

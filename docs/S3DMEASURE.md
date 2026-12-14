@@ -625,6 +625,28 @@ frames through markers in the M, which the effect leaves alone; Audio 2 ran
   18 dB, and with the limit it falls by up to 2.7 dB on the loud steps and
   comes back at 4 to 5 dB a second.
 
+### The registers, probed
+
+`tools/s3dprobe.c` runs lists of register reads and writes through the
+driver's register hwdep, back to back, and logs each answer with its time,
+and `tools/s3doracle.py` writes those lists and checks the answers against a
+model of the registers and of the gain counter. Every value went into each
+of the effect's registers in turn, with all of them read back after each
+write, and random sequences of writes followed.
+* 50h keeps bits 3:0 and 52h bits 5:0, whose other bits read 0, and 54h,
+  56h, 58h and 5Ah keep all eight. An odd register reads as the even one
+  under it, and D0h to DFh as 50h to 5Fh, so the address's bits 0 and 7
+  don't count.
+* What reads back depends only on the last value written. No value written
+  anywhere opens bits elsewhere, in 15,360 and 10,608 probes.
+* 5Ch keeps bits 6:0 as written, and bit 7 is the clock. Bit 5 selects what
+  5Eh reads and bit 6 holds it ([The output port](#the-output-port)), and
+  bits 4:0 change nothing seen, in the sound or in the port.
+* Writes to 5Eh and 5Fh change nothing.
+* In silence, with 54h and 56h at 00h, the counter falls once 5Ah is at 08h
+  or lower, and not from 10h up, so the S path's own noise at full gain lies
+  between those two fixed levels.
+
 ### The output port
 
 With 5Ch bit 5 set, 5Eh reads the processor's own output, left and right as
@@ -727,3 +749,102 @@ hears, and not only of the register.
   steps, and at the others 1, and each time crept back up at the release.
 * The level that the limit holds doesn't depend on 58h. It was 13.5 to 13.7
   dB under full gain in every take, by the sound and by the counter alike.
+* A lowered 52h glides down at the full speed of 1378.1 steps a second, with
+  the limit on as well as off.
+* After a fall the limit rises at the release. A write of 52h, even of the
+  value it holds, or a reset ends the release, and the gain then rises at
+  the attack's speed until the limit falls again. Writes of 54h or 50h with
+  the values they hold don't.
+* A new 52h starts on the attack's clock: its first step comes 1 to n + 2
+  ticks after the write, spread evenly over them (n = 0, 3, 4 and 15 tried),
+  and then a step every tick.
+* The reset acts at once: a pulse of 15 us on 50h bit 2 puts the counter
+  to 0.
+* Replayed on the card, the writes of ESS's Windows 95 and NT drivers fade
+  the effect in at the attack, with the limit on, in 916 ms with 94h, and
+  Linux's in 187 ms at the counter's full speed. The values that ESS's
+  drivers write to an ES938's registers 0 and 2 to 4, written to 54h-5Ah,
+  stall the gain near 70 to 97 of the counter, about 30 dB under its full
+  gain, even in silence.
+
+### The structure, fitted
+
+A take of noise ran 52h from 3Fh down to 00h a second a step, in the normal
+mode, in the monitor's and with the effect off, 131 segments in all, while
+the port was read. The clocks of the DAC and of the VX Pocket wander by
+about 0.5 ppm within a take, which moves a segment by up to 12 us against an
+alignment on two markers, so each segment's own delay comes out first
+(`tools/s3d/drift.py`, from the M). One structure then fits every segment to
+the takes' noise floor in every band from 100 Hz to 15.5 kHz, 50 to 55 dB
+under the signal in a cross-spectral eigen analysis of the inputs, the
+card's output and the emulation's (`tools/s3d/xeig.py`, with the emulation
+in `tools/s3d/s3demu.py` and the fit in `tools/s3d/emufit4.py`):
+* A continuous band-pass with real poles at 333.3 and 600.4 Hz (Q 0.478) and
+  no zero in the treble, whose copy peaks 16.7 dB over the S at 447 Hz with
+  52h at 3Fh. Two equal poles fit 20 percent worse.
+* A pure lag of 5.26 us on the copy, and no further pole.
+* An attenuator of eight sections, the same at every frequency: 0.186,
+  0.386, 0.756, 1.518, 3.029, 6.004, 11.969 and 24.672 dB for the counter's
+  bits 0 to 7.
+* The right channel 0.35 dB louder than the left before the effect, with no
+  lag, and 0.07 dB quieter after it.
+* In the monitor's mode, M' = 0.859 M - 0.272 gB(M) and S' = 0.142 M - 0.735
+  gB(M), with B the same band-pass and no all-pass besides, keeping 0.00009
+  of the program's own S. What earlier takes measured of that S, 20 to 28 dB
+  under it near the band, is the mid that the louder right channel makes of
+  it, boosted by the band-pass.
+
+The panel of ess3d plots this structure. Two things remain open. With 52h at
+3Fh the card's effect is 4 percent weaker at 59 Hz and 2.4 percent at 129
+Hz, and 1.6 percent stronger at 445 Hz, than one band-pass shape for all
+levels allows, the same in two takes. Between takes the band-pass's Q moves
+by 0.7 percent while its centre and its peak stay, as if a component
+drifted. The earlier fits' zero near 15 kHz, their frequency-dependent
+attenuator and their lags of the right channel came from the clocks' wander,
+not from the circuit.
+
+### Clocks, delays and the clip
+
+* **The clocks.** Against the CPU's clock on one boot, the effect's clock
+  ran at 22049.5 Hz, within 0.2 Hz, the DAC at 48011.1 Hz, 231 ppm fast, and
+  the VX Pocket at 47999.4 Hz. The DAC isn't locked to the effect's clock:
+  their ratio is 254 ppm off 48000 to 22050, so a tick of the counter spans
+  34.8388 frames of the DAC.
+* **The delays.** The port puts the processor's output 24 us after the DAC
+  frame that made it, so of the 3.3 ms from the DAC to the VX Pocket's
+  recording, nearly all is the line out and the VX Pocket's converter.
+* **The clip.** The processor's output clips softly and asymmetrically, its
+  negative swing first, before the master volume: an S at 450 Hz with 52h at
+  3Fh comes within 1 dB of the clip from about -18 dBFS at the input, and
+  the output saturates at about 1.6 times the input's full scale. The line
+  out and the VX Pocket clip harder, and later.
+* **The clicks.** Each section of the attenuator adds its own DC to the S as
+  it switches. On the port, the M's DC stays at -202 LSB, while the S's is
+  +383 to +387 wherever the counter's bit 7 is set and falls with the
+  attenuation of bits 6:0 under it, to +190 at 3Fh and +147 at 00h. The step
+  from 7Fh to 80h, +19 LSB, makes the loudest click of a fade.
+
+### Feedback through the converters
+
+The port can't feed the output back into the processor, so a take fed it
+back through the card. Audio 1 recorded record source 7, the processor's
+output before the master volume, while Audio 2 played the recording again,
+44 ms later plus a delay of the host's (`tools/s3d/s3dloop.c`, analysed by
+`tools/s3d/loopan.py`). With the effect off, a pass lost 17 dB at a gain of
+-12 dB. At 52h = 3Fh one pass turned a burst on the left into side, and the
+side then rang at 450 to 470 Hz as a tone 1 Hz wide, growing 1.7 dB a
+second, because the effect's boost of about 17 dB at its peak met the loop's
+loss: an oscillator, not a reverberation. At lower levels the loop stayed
+stable, and each pass came back wider at 400 to 500 Hz by about the effect's
+boost there, a little more than the model's:
+
+| 52h | Host gain | S over M a pass | The model's boost |
+|-----|-----------|-----------------|-------------------|
+| 20h | -3 dB     | +3.9 dB         | +3.3 dB           |
+| 28h | -5 dB     | +7.2 dB         | +5.7 dB           |
+| 30h | -8.5 dB   | +12.6 dB        | +9.1 dB           |
+
+The loop lost 5.7 dB a pass at 400 to 500 Hz and 4.8 dB over the whole band,
+and even a mono burst came back wider, since the louder right channel gives
+it a little S. Made into an echo, the loop would need its gain under about
+-20 dB at full LEVEL, or the limit on, and the diffusion in the host.

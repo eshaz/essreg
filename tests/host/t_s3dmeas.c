@@ -594,8 +594,8 @@ static void test_full_plan(void) {
     printf("full report: %d lines, %ld bytes\n", nlines, report_bytes);
 }
 
-// what ess3d's tray panel plots: the effect by frequency, and the limit's
-// step, from the same effect as /sim
+// what ess3d's tray panel plots: the effect by frequency, from the structure
+// fitted to the Armada's card, and the limit's step
 static void test_plot(void) {
   static const u8 ess[6] = {0x0C, 0x3F, 0x8F, 0x95, 0x94, 0x80};
   u8 reg[6];
@@ -618,10 +618,10 @@ static void test_plot(void) {
   reg[0] = 0x08;
   s3dsim_curve(reg, 60, 0, &ss, &ms);
   CHECK(ss > 0.3 && ss < 0.5);
-  // mono: the S from the M, 3 dB under the boost, and a 32nd of the S
+  // the monitor: the S from the M's copy, and next to none of the S
   reg[0] = 0x0E;
   s3dsim_curve(reg, 450, 0, &ss, &ms);
-  CHECK(fabs(ss + 30.1) < 0.2 && ms > 13 && ms < 15);
+  CHECK(ss < -75 && ms > 13 && ms < 15);
 
   // the limit with ESS's values: from the full boost down to 56h's level,
   // then, 12 dB narrower, back up to the full boost
@@ -665,8 +665,9 @@ static void test_plot(void) {
     s3dsim_step(reg, 2.0, 0.05, 161, out, &held, &rise, &fall);
     CHECK(fabs(out[0] - before) < 0.01 && fabs(out[39] - before) < 0.01);
     CHECK(fabs(out[41] - after) < 0.01 && fabs(out[160] - after) < 0.01);
-    // the step that holds the drop has a fiftieth of it
-    CHECK(out[40] < before && out[40] > before - 0.5);
+    // the step that holds the drop has a fiftieth of it, nothing with the
+    // monitor, which keeps next to none of the S
+    CHECK(out[40] < before + 1e-4 && out[40] > before - 0.5);
   }
   // with 54h, 56h and 5Ah at 00h there is no level, and the boost falls
   // to its floor

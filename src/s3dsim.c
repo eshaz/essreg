@@ -336,59 +336,141 @@ void s3dsim_response(const u8 *reg, u32 rate, double hz, double *re,
 #define STEP_DROP 0.0630957 // the S after t1, 12 dB lower, as a power
 #define STEP_LATE 4         // the limit's detector, about 4 ms late
 
+// the structure fitted to the Armada's card, which leaves every segment of
+// its takes at their noise floor (docs/S3DMEASURE.md)
+#define FIT_HP 333.313    // the band-pass's high-pass pole, Hz
+#define FIT_LP 600.361    // and its low-pass pole
+#define FIT_PEAK 10.6085  // its gain with the counter at FCh
+#define FIT_LAG 5.2632e-6 // its lag against the S, seconds
+#define FIT_KMM 0.85876   // the monitor's M out: of the M
+#define FIT_KMB -0.27217  // and of the M's copy
+#define FIT_KSM 0.14182   // its S out: of the M
+#define FIT_KSS 0.00009   // of the program's own S
+#define FIT_KSB -0.73517  // and of the M's copy
+#define STEP_DB 0.1875    // a step of the counter, on average
+
+// the attenuator's sections, dB, that bits 0 to 7 of the counter switch out
+static const double fit_sections[8] = {0.186,   0.386,   0.75554, 1.51751,
+                                       3.02898, 6.00405, 11.9691, 24.67204};
+
 static double mag(struct z a) { return sqrt(a.re * a.re + a.im * a.im); }
 
 static double db_of(double v) { return v > 1e-6 ? 20 * log10(v) : -120; }
 
+// the copy's gain at counter c against FCh, dB: the sections that c's
+// clear bits switch in
+static double sections_db(int c) {
+  double db = 0;
+  int i;
+
+  for (i = 0; i < 8; i++)
+    if (!(c >> i & 1))
+      db -= fit_sections[i];
+  return db;
+}
+
+// the copy's gain with these registers, gain dB under its full gain as the
+// limit leaves it: the counter at 4 times 52h, less the steps that gain
+// takes off
+static double fit_gain(const u8 *reg, double gain) {
+  int c = 4 * (reg[1] & 0x3F) + (int)floor(gain / STEP_DB + 0.5);
+
+  c = c < 0 ? 0 : c > 255 ? 255 : c;
+  return FIT_PEAK * pow(10.0, (sections_db(c) - sections_db(0xFC)) / 20);
+}
+
+// the band-pass at hz, continuous and lagging: (s / wh) / ((1 + s / wh)
+// (1 + s / wl)) e^(-s lag)
+static struct z fit_band(double hz) {
+  double h = hz / FIT_HP, l = hz / FIT_LP, ph = -2 * PI * hz * FIT_LAG;
+  struct z b = z_div(z_of(0, h), z_mul(z_of(1, h), z_of(1, l)));
+
+  return z_mul(b, z_of(cos(ph), sin(ph)));
+}
+
+// the effect's S out at hz of an M and an S in, as the panel plots it, with
+// the copy at g of the gain these registers give it
+static struct z fitted(const u8 *reg, double hz, struct z m, struct z s,
+                       double g) {
+  double lb[3];
+  struct z b;
+
+  if ((reg[0] & 0x0C) == 0x08) {
+    // held in reset: the one card's little low-pass
+    first(RESET_HZ, PLOT_RATE, 0, lb);
+    return z_add(
+        s, z_mul(z_scale(at(lb, 2 * PI * hz / PLOT_RATE), RESET_GAIN), s));
+  }
+  if ((reg[0] & 0x0C) != 0x0C)
+    return s;
+  b = z_scale(fit_band(hz), g * fit_gain(reg, 0));
+  if (reg[0] & 2)
+    return z_add(z_add(z_scale(m, FIT_KSM), z_scale(s, FIT_KSS)),
+                 z_mul(z_scale(b, FIT_KSB), m));
+  return z_add(s, z_mul(b, s));
+}
+
+// gain dB under the full gain as a share of the copy's full gain, through
+// the counter's sections
+static double gain_share(const u8 *reg, double gain) {
+  return fit_gain(reg, gain) / fit_gain(reg, 0);
+}
+
 void s3dsim_curve(const u8 *reg, double hz, double gain, double *ss,
                   double *ms) {
   struct z zero = z_of(0, 0), one = z_of(1, 0);
-  double w = 2 * PI * hz / PLOT_RATE, g = pow(10.0, gain / 20);
+  double g = gain_share(reg, gain);
 
-  *ss = db_of(mag(effect(reg, PLOT_RATE, w, zero, one, g)));
-  *ms = db_of(mag(effect(reg, PLOT_RATE, w, one, zero, g)));
+  *ss = db_of(mag(fitted(reg, hz, zero, one, g)));
+  *ms = db_of(mag(fitted(reg, hz, one, zero, g)));
 }
 
-// the boost's filters and 50h at 08h's low-pass at each point of the
-// curves, worked out once, as the registers only scale them
+void s3dsim_boosted(const u8 *reg, double hz, double *re, double *im) {
+  struct z zero = z_of(0, 0), one = z_of(1, 0), v;
+
+  v = reg[0] & 2 ? fitted(reg, hz, one, zero, 1)
+                 : fitted(reg, hz, zero, one, 1);
+  *re = v.re;
+  *im = v.im;
+}
+
+// the band-pass and 50h at 08h's low-pass at each point of the curves,
+// worked out once, as the registers only scale them
 static struct z curve_b[S3DSIM_CURVE_N], curve_r[S3DSIM_CURVE_N];
 static int curve_ready;
 
 static void curve_parts(void) {
-  double hb[3], lb[3], rb[3], ap[3], w;
+  double rb[3], hz;
   int i;
 
-  first(HP_HZ, PLOT_RATE, 1, hb);
-  first(LP_HZ, PLOT_RATE, 0, lb);
   first(RESET_HZ, PLOT_RATE, 0, rb);
-  ap[0] = ap[2] = allpass(LAG, PLOT_RATE);
-  ap[1] = 1;
   for (i = 0; i < S3DSIM_CURVE_N; i++) {
-    w = 2 * PI * S3DSIM_CURVE_HZ * pow(2.0, i / 6.0) / PLOT_RATE;
-    curve_b[i] = z_mul(z_mul(at(hb, w), at(lb, w)), at(ap, w));
-    curve_r[i] = at(rb, w);
+    hz = S3DSIM_CURVE_HZ * pow(2.0, i / 6.0);
+    curve_b[i] = fit_band(hz);
+    curve_r[i] = at(rb, 2 * PI * hz / PLOT_RATE);
   }
   curve_ready = 1;
 }
 
 void s3dsim_curves(const u8 *reg, double gain, float *ss, float *ms) {
-  double k = pow(10.0, gain / 20) * boost_gain(reg);
-  struct z s, m;
-  int i, on = (reg[0] & 0x0C) == 0x0C, model = reg[0] & 2;
+  double k = fit_gain(reg, gain);
+  struct z s, m, b;
+  int i, on = (reg[0] & 0x0C) == 0x0C, mon = reg[0] & 2;
 
   if (!curve_ready)
     curve_parts();
-  // as effect() has them: the S and the boost's S
+  // as fitted() has them: the S out of an S in and of an M in
   for (i = 0; i < S3DSIM_CURVE_N; i++) {
     s = z_of(1, 0);
     m = z_of(0, 0);
+    b = z_scale(curve_b[i], k);
     if ((reg[0] & 0x0C) == 0x08) {
       s = z_add(s, z_scale(curve_r[i], RESET_GAIN));
-    } else if (on && model) {
-      s = z_of(KEEP, 0);
-      m = z_scale(curve_b[i], k * MODEL);
+    } else if (on && mon) {
+      s = z_of(FIT_KSS, 0);
+      m = z_add(z_of(FIT_KSM, 0), z_scale(b, FIT_KSB));
     } else if (on) {
-      s = z_add(s, z_scale(curve_b[i], k));
+      s = z_add(s, b);
     }
     ss[i] = (float)db_of(mag(s));
     ms[i] = (float)db_of(mag(m));
@@ -398,7 +480,6 @@ void s3dsim_curves(const u8 *reg, double gain, float *ss, float *ms) {
 void s3dsim_step(const u8 *reg, double t1, double dt, int n, float *out,
                  double *held, double *rise, double *fall) {
   struct z zero = z_of(0, 0), one = z_of(1, 0), s0, s1, m0, m1;
-  double w1 = 2 * PI * 1000 / PLOT_RATE, w4 = 2 * PI * 400 / PLOT_RATE;
   double c[3], hp4, f, r, down, up, lo, hi, g = 1, ga = -1, s, a, a1 = 0;
   double b = 0, x, sum, seen[STEP_LATE];
   int i, k, ms = (int)(dt * 1000 + 0.5), t = 0, t1ms = (int)(t1 * 1000);
@@ -409,10 +490,10 @@ void s3dsim_step(const u8 *reg, double t1, double dt, int n, float *out,
     ms = 1;
   // the S out of the S at 1 kHz and of the M at 400 Hz: a part that the
   // boost's gain doesn't move, and one that it does
-  s0 = effect(reg, PLOT_RATE, w1, zero, one, 0);
-  s1 = z_sub(effect(reg, PLOT_RATE, w1, zero, one, 1), s0);
-  m0 = effect(reg, PLOT_RATE, w4, one, zero, 0);
-  m1 = z_sub(effect(reg, PLOT_RATE, w4, one, zero, 1), m0);
+  s0 = fitted(reg, 1000, zero, one, 0);
+  s1 = z_sub(fitted(reg, 1000, zero, one, 1), s0);
+  m0 = fitted(reg, 400, one, zero, 0);
+  m1 = z_sub(fitted(reg, 400, one, zero, 1), m0);
   // the limit's detector takes 400 Hz through its high-pass, against
   // 1 kHz, and its levels and speeds, a millisecond's step, all as powers
   first(DETECT, PLOT_RATE, 1, c);

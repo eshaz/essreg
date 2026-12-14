@@ -36,7 +36,7 @@ enum {
 
 #define S3DM_N 49 // points of a curve, a sixth of an octave each from 50 Hz
 
-// a readout's text, such as "+16.8 dB" or "M +4.3 dB": 1, or 0 and empty
+// a readout's text, such as "+16.7 dB" or "M +4.3 dB": 1, or 0 and empty
 int s3dm_text(int what, const u8 *reg, char *buf, unsigned size);
 
 // point i's frequency in Hz

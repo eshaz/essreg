@@ -863,11 +863,11 @@ static void test_dirty(void) {
 // the monitor and the limit or not
 static void test_peak(void) {
   static const u8 r50[] = {0x0C, 0x0D, 0x0E, 0x0F, 0x04, 0x08};
-  double re[4], im[4], m, best, f, at;
+  double re, im, m, best, f, at;
   u8 reg[S3DM_REGS];
   u16 hz;
   s16 db8, us;
-  int a, v, i, k, bad = 0;
+  int a, v, i, bad = 0;
 
   memcpy(reg, panel_defaults, sizeof(reg));
   for (a = 0; a < (int)sizeof(r50); a++)
@@ -878,9 +878,8 @@ static void test_peak(void) {
       at = 0;
       for (i = 0; i <= 240; i++) {
         f = 100 * pow(2.0, i / 48.0);
-        s3dsim_response(reg, 48000UL, f, re, im);
-        k = reg[0] & 2 ? 2 : 1;
-        m = re[k] * re[k] + im[k] * im[k];
+        s3dsim_boosted(reg, f, &re, &im);
+        m = re * re + im * im;
         if (m > best) {
           best = m;
           at = f;

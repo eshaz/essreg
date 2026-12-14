@@ -142,14 +142,12 @@ int cat_adc_offset(u8 raw) {
 }
 
 // the 3-D effect as the cards measured it (docs/SPATIALIZER.md): the
-// boost at 52h 3Fh and its step, in hundredths of a dB, and 5Eh's full
-// value, 4 times 3Fh; 54h's and 56h's levels, the value over 91.2 times
-// the M; the fall over n + 1, in hundredths of a dB a second, a step of
-// 0.1875 dB every 16 periods of the effect's 22050 Hz clock; and 5Ah's
-// fixed level at 80h, in hundredths of a dBFS
-#define BOOST_TOP 1680
-#define BOOST_STEP 75
-#define GAIN_FULL 252
+// copy's peak at 52h 3Fh, the counter at FCh, in hundredths of a dB; 54h's
+// and 56h's levels, the value over 91.2 times the M; the fall over n + 1,
+// in hundredths of a dB a second, a step of 0.1875 dB every 16 periods of
+// the effect's 22050 Hz clock; and 5Ah's fixed level at 80h, in hundredths
+// of a dBFS
+#define BOOST_TOP 1670
 #define LEVEL_TENTHS 912
 #define FALL_TOP 25840UL
 #define FIXED_80 -3630
@@ -192,6 +190,20 @@ static void put_hundredths(char *out, long v, int sign, int fine) {
     sprintf(out, "%s%lu.%lu", s, r / 10, r % 10);
 }
 
+// the copy's gain with the counter at c against FCh, hundredths of a dB:
+// the attenuator's sections that c's clear bits switch in, as measured on
+// the Armada's card (docs/S3DMEASURE.md)
+static long sections(unsigned c) {
+  static const int sect[8] = {19, 39, 76, 152, 303, 600, 1197, 2467};
+  long db = 19 + 39; // FCh's two clear bits
+  int i;
+
+  for (i = 0; i < 8; i++)
+    if (!(c >> i & 1))
+      db -= sect[i];
+  return db;
+}
+
 int cat_unit(const struct ess_field *f, u8 raw, char *buf, unsigned size) {
   char tmp[32];
   u8 v = cat_get(f, raw);
@@ -199,12 +211,12 @@ int cat_unit(const struct ess_field *f, u8 raw, char *buf, unsigned size) {
 
   switch (f->fmt) {
   case FMT_3D_BOOST:
-    put_hundredths(tmp, BOOST_TOP - BOOST_STEP * (long)(cat_max(f) - v), 1, 0);
+    // 52h sets the counter's full value, 4 times its own
+    put_hundredths(tmp, BOOST_TOP + sections(4U * v), 1, 0);
     strcat(tmp, " dB");
     break;
   case FMT_3D_GAIN:
-    put_hundredths(
-        tmp, BOOST_TOP - (BOOST_STEP * (GAIN_FULL - (long)v) + 2) / 4, 1, 0);
+    put_hundredths(tmp, BOOST_TOP + sections(v), 1, 0);
     strcat(tmp, " dB");
     break;
   case FMT_3D_LEVEL:

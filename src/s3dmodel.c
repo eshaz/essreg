@@ -15,7 +15,6 @@
 #include "s3dsim.h"
 
 #define PI 3.14159265358979
-#define RATE 48000UL // the model's rate for its responses
 #define CLAMP 4000.0 // 8ths of a dB: 500 dB either way
 
 // x in 8ths, rounded and kept to an s16
@@ -71,16 +70,13 @@ void s3dm_gains(const u8 *reg, s16 gain8, unsigned n, const u16 *hz,
   }
 }
 
-// the response that carries the band-passed side: S>S, or M>S with the
-// monitor on
-#define BOOSTED(reg) ((reg)[0] & 2 ? 2 : 1)
-
-// its phase at hz
+// the phase at hz of the response that carries the band-passed copy: S>S,
+// or M>S with the monitor on
 static double phase(const u8 *reg, double hz) {
-  double re[4], im[4];
+  double re, im;
 
-  s3dsim_response(reg, RATE, hz, re, im);
-  return atan2(im[BOOSTED(reg)], re[BOOSTED(reg)]);
+  s3dsim_boosted(reg, hz, &re, &im);
+  return atan2(im, re);
 }
 
 // and its group delay at hz in seconds
@@ -116,11 +112,10 @@ void s3dm_delay(const u8 *reg, s16 *us) {
 static double peak_f(int i) { return 100 * pow(2.0, i / 48.0); }
 
 static double peak_m(const u8 *reg, int i) {
-  double re[4], im[4];
+  double re, im;
 
-  s3dsim_response(reg, RATE, peak_f(i), re, im);
-  return re[BOOSTED(reg)] * re[BOOSTED(reg)] +
-         im[BOOSTED(reg)] * im[BOOSTED(reg)];
+  s3dsim_boosted(reg, peak_f(i), &re, &im);
+  return re * re + im * im;
 }
 
 // the point of the most power: the response has one peak, so a ternary

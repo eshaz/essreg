@@ -36,8 +36,9 @@ slider too.
 
 The pages also include the registers that the data sheet leaves out but the
 drivers use, marked *(undocumented)*: the 3-D limit and monitor bits (mixer
-50h bits 0 and 1), the 3-D registers 54h, 56h, 58h and 5Ah, and bits 7:5 and
-2 of controller register A8h. [docs/REGISTERS.md](docs/REGISTERS.md) and
+50h bits 0 and 1), the 3-D registers 54h, 56h, 58h and 5Ah, the 3-D effect's
+live gain at 5Eh, and bits 7:5 and 2 of controller register A8h.
+[docs/REGISTERS.md](docs/REGISTERS.md) and
 [docs/SPATIALIZER.md](docs/SPATIALIZER.md) describe them. The *Plug and
 Play* page shows the optional logical devices (MPU-401, CD-ROM, modem and
 general-purpose) under the numbers that the card's PnP header gives them,
@@ -131,8 +132,11 @@ to the taskbar that shows whether the effect is heard and how far the limit
 holds it down. A click on the icon opens a panel with every setting of the
 effect, drawn the same in Windows 98 and in Linux: a diagram of the signal
 path as measured, graphs of what the effect does by frequency and over time,
-the level, and the limit's levels and rates. `ess3d measure` finds out what
-each setting does, without a microphone.
+the level, the limit's levels and rates, and the processor's own output on a
+goniometer and meters. Its AUTO steers the level from that output, as the
+Spatializer's automatic mode did, in Windows from the tray and in Linux from
+the panel or `ess3d --auto`. `ess3d measure` finds out what each setting
+does, without a microphone.
 
 [docs/ESS3D.md](docs/ESS3D.md) is ess3d's manual. It covers installing
 ess3d, the tray icon, the panel part by part, the command line, keyboard
@@ -800,7 +804,13 @@ copy C:\WINDOWS\SYSTEM\ESFM.ORG C:\WINDOWS\SYSTEM\ESFM.DRV
   ESS's drivers, the registers the Windows driver sets, and the `SYSTEM.INI`
   settings of the rebuilt drivers.
 * [docs/SPATIALIZER.md](docs/SPATIALIZER.md): the 3-D effect, where it comes
-  from (ESS's ES938), and its undocumented registers.
+  from (ESS's ES938), its undocumented registers, how its processor works,
+  and why it has no delay line.
+* [docs/S3DMEASURE.md](docs/S3DMEASURE.md): how the 3-D effect was measured
+  on two cards, and what each showed, down to the structure that fits every
+  measurement.
+* [docs/ESS3D.md](docs/ESS3D.md): ess3d's manual, with the tray icon, the
+  3-D panel, AUTO, the command line and the measurement.
 * [docs/ESFM_BANK.md](docs/ESFM_BANK.md): FM patch banks and `ESFM.DRV`.
 * [docs/ESFM_MIDI.md](docs/ESFM_MIDI.md): why ESFM notes hang, the MIDI
   driver stack, and the fixed `ESFM.DRV`.

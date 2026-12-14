@@ -71,8 +71,9 @@ const struct lay_ctl lay_ctls[L_COUNT] = {
   {LK_SLIDER, TS_LEVEL, S3DM_R52, 0, 6, S3DM_T_LEVEL, 1, 0, 4, 152, 231, 16,
    121, 152, 113, 16, 66, 52, "LEVEL",
    "Sets how much of the band-passed side is added to the side (52h, the "
-   "data sheet's 3-D level), from +16.8 dB at the top down in steps of "
-   "0.75 dB. A change glides at 258 dB a second, so it never clicks."},
+   "data sheet's 3-D level), from +16.7 dB at the top down in steps of "
+   "0.75 dB on average, as the attenuator's eight sections give them. A "
+   "change glides at 258 dB a second, so it hardly clicks."},
   {LK_TOGGLE, TS_LIMIT, S3DM_R50, 0, 1, -1, 2, 0, 4, 174, 70, 16, 38, 175, 34,
    14, 0, 0, "LIMIT",
    "Switches the limit (50h bit 0, ESS's 3D Limit), which holds the side "
@@ -209,48 +210,63 @@ const struct lay_tip lay_flow_tips[WF_PARTS] = {
    "Forms the mid and the side from left and right: M = (L + R) / 2, what "
    "the two speakers share, and S = (L - R) / 2, how they differ. Each "
    "takes both inputs, and the minus marks the one subtracted. Only the "
-   "side is processed, and the mid goes on to the L/R matrix untouched."},
+   "side is processed, and the mid goes on to the L/R matrix untouched. The "
+   "right input comes in 0.35 dB louder than the left, which gives even "
+   "mono a little side, 34 dB under the mid."},
   {TS_MONITOR, "MONITOR",
    "Chooses what the band-pass takes, as MONITOR sets it (50h bit 1): the "
    "side, or the mid with MONITOR on. The input not taken is dotted. With "
-   "the mid, the side out is the effect's output alone, to listen to while "
-   "setting the effect up. The limit then sees the processed mid and acts "
-   "differently, and the mid itself changes a little, by up to 1.3 dB, and "
-   "by up to 5.7 dB near 500 Hz with the limit on."},
+   "the mid, the side out is 0.14 M - 0.74 g B(M), the effect's output "
+   "alone, to listen to while setting the effect up, and the mid out is "
+   "0.86 M - 0.27 g B(M), changed by up to 1.3 dB, and by up to 5.7 dB "
+   "near 500 Hz with the limit on. The limit then sees the processed mid "
+   "and acts differently."},
   {TS_MONITOR, "SIDE",
    "Carries the program's own side to the sum, which keeps the stereo of "
    "the recording as it came. MONITOR cuts it, and it shows dotted. The "
-   "program's side then drops by 20 to 28 dB, as measured, though not all "
-   "the way."},
+   "program's side then falls away, all but the little mid that the louder "
+   "right input makes of it, which the band-pass boosts to 20 to 28 dB "
+   "under the side near its peak."},
   {TS_BANDPASS, "BAND-PASS",
-   "This filter is fixed in the chip. Its two real poles lie near 380 and "
-   "540 Hz (368 and 551 Hz on a second card), so it peaks near 450 Hz and "
-   "passes little bass or treble. It is the high-pass of Desper's patent "
-   "with a second pole, and the FREQ graph, PEAK and DELAY show it."},
+   "This filter is fixed in the chip and continuous. Its two real poles lie "
+   "at 333 and 600 Hz, as a fit of every measurement of the Armada's card "
+   "found them, so it peaks at 447 Hz and passes little bass or treble. Its "
+   "phase, 0.35 ms of delay at the peak, and a lag of 5 us are all the "
+   "delay the effect has: there is no delay line. It is the high-pass of "
+   "Desper's patent with a second pole, and FREQ, PEAK and DELAY show it."},
   {TS_LEVEL, "LEVEL",
-   "This is the gain of the band-passed copy, an attenuator in steps of "
-   "0.1875 dB that a counter sets, which the chip reads back at 5Eh. "
-   "Without the limit, the counter goes to 4 times LEVEL (52h), +16.8 dB "
-   "at the peak at the top, at 1378 steps a second on the effect's 22049.4 "
-   "Hz clock, so a change glides at 258 dB a second. The limit below moves "
-   "it down and up."},
+   "This is the gain of the band-passed copy, an attenuator of eight "
+   "sections that a counter's bits switch, 0.1875 dB a step on average, "
+   "which the chip reads back at 5Eh. Without the limit, the counter goes "
+   "to 4 times LEVEL (52h), the copy +16.7 dB at its peak at the top, at "
+   "1378 steps a second on the effect's 22049.5 Hz clock, so a change "
+   "glides at 258 dB a second. The limit below moves it down and up."},
   {TS_LIMIT, "LIMIT",
-   "This loop moves the gain while the limit is on (50h bit 0). It watches "
-   "the side out against the mid, both through high-passes near 420 and "
-   "460 Hz with envelopes of a few ms, so that voices drive it and bass "
-   "hardly does. Above FALL LEVEL it lowers the gain at FALL RATE, below "
-   "RISE LEVEL it raises it at RISE RATE, and in between it holds. While "
-   "the limit is off, the loop is dim, and the gain stays at LEVEL."},
+   "This loop moves the gain while the limit is on (50h bit 0). It compares "
+   "the side out with the mid as the A/D samples them, both through "
+   "high-passes near 420 and 460 Hz with envelopes of a few ms, so that "
+   "voices drive it and bass hardly does. Above FALL LEVEL it lowers the "
+   "gain at FALL RATE, below RISE LEVEL it raises it at RISE RATE, and in "
+   "between it holds. While the limit is off, the loop is dim, and the "
+   "gain stays at LEVEL."},
   {TS_COUNT, "SUM",
    "Adds the band-passed copy to the side: S out = S + g B(S), with g the "
    "gain and B the band-pass, which follows the measured response within "
    "0.4 dB from 20 Hz to 16 kHz. With MONITOR on, the processed mid is all "
-   "that remains."},
+   "that remains. Near full scale the output clips softly, its negative "
+   "swing first."},
   {TS_COUNT, "L/R MATRIX",
    "Forms left and right again from the mid and the side out: L = M + S "
    "out and R = M - S out. Each output takes both, so what the speakers "
    "share keeps its place, within 0.05 dB, and only the difference between "
-   "them grows."}};
+   "them grows."},
+  {TS_STREAM, "A/D",
+   "Samples the effect's output, left and right, 22049.5 times a second on "
+   "the effect's own clock. The limit compares the side out with the mid "
+   "that it forms from these samples, which is why it is drawn on them, "
+   "and 5Eh reads the same samples for STREAM while 5Ch bit 5 is set, each "
+   "word as the converter has it at that moment. 5Ch bit 6 holds them, and "
+   "the limit's input with them."}};
 // clang-format on
 
 const s8 lay_tabs[] = {

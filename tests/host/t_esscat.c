@@ -160,19 +160,22 @@ static void test_formulas(void) {
   cat_format(field("fx.3d.enable"), 0x08, buf, sizeof(buf));
   CHECK(strcmp(buf, "on") == 0);
   cat_format(field("fx.3d.level"), 0x2A, buf, sizeof(buf));
-  CHECK(strcmp(buf, "+1.1 dB (42)") == 0);
+  CHECK(strcmp(buf, "+0.9 dB (42)") == 0);
   cat_format(field("rec.source"), 0x06, buf, sizeof(buf));
   CHECK(strcmp(buf, "Line") == 0);
 }
 
-// the 3-D fields in their units, as one card measured them
+// the 3-D fields in their units, as the cards measured them: the boost and
+// the live gain through the attenuator's measured sections
 static void test_units(void) {
   static const struct {
     const char *key;
     u8 raw;
     const char *text;
-  } want[] = {{"fx.3d.level", 0x3F, "+16.8 dB"},
-              {"fx.3d.level", 0x00, "-30.5 dB"},
+  } want[] = {{"fx.3d.level", 0x3F, "+16.7 dB"},
+              {"fx.3d.level", 0x20, "-6.6 dB"},
+              {"fx.3d.level", 0x1F, "-8.0 dB"},
+              {"fx.3d.level", 0x00, "-31.3 dB"},
               {"fx.3d.reg54", 0x8F, "M +3.9 dB"},
               {"fx.3d.reg56", 0x95, "M +4.3 dB"},
               {"fx.3d.reg56", 0xFF, "M +8.9 dB"},
@@ -190,9 +193,10 @@ static void test_units(void) {
               {"fx.3d.reg5a", 0x40, "-42.3 dBFS"},
               {"fx.3d.reg5a", 0xFF, "-30.3 dBFS"},
               {"fx.3d.reg5a", 0x00, "none"},
-              {"fx.3d.gain", 0xFC, "+16.8 dB"},
-              {"fx.3d.gain", 0xB3, "+3.1 dB"},
-              {"fx.3d.gain", 0x00, "-30.5 dB"}};
+              {"fx.3d.gain", 0xFC, "+16.7 dB"},
+              {"fx.3d.gain", 0xB3, "+3.0 dB"},
+              {"fx.3d.gain", 0x7F, "-7.4 dB"},
+              {"fx.3d.gain", 0x00, "-31.3 dB"}};
   char buf[32];
   unsigned i;
 

@@ -261,7 +261,7 @@ FLD(F_3D_MONITOR, R_MX50, 1, 1, K_BOOL, T_CAUTION, FF_PERSIST | FF_DRVOWNED, E_N
 FLD(F_3D_LIMIT, R_MX50, 0, 1, K_BOOL, T_CAUTION, FF_PERSIST | FF_DRVOWNED, E_NONE, PG_EFFECTS, FMT_NONE, "fx.3d.limit", "3-D limit", "Reserved in the data sheet (write 0); ESS's drivers set it from their 3D Limit setting, 0 by default. Measured: a limit on the width that holds the S out at the higher of the levels of 54h and 56h against the M, moving the boost at the speeds of 58h (DS p.62, docs/SPATIALIZER.md)")
 
 REG(R_MX52, BK_MIXER, 0, 0x52, 0, "3-D level", 62)
-FLD(F_3D_LEVEL, R_MX52, 0, 6, K_UINT, T_SAFE, FF_PERSIST | FF_DRVOWNED, E_NONE, PG_EFFECTS, FMT_3D_BOOST, "fx.3d.level", "3-D level", "Amount of 3-D effect, the space control bits of ESS's ES938. Measured: the boost added to the S peaks at +16.8 dB near 450 Hz at 3Fh, and 0.75 dB lower for each step under it, -30.5 dB at 0. Reset to zero by hardware reset (DS p.62, docs/SPATIALIZER.md)")
+FLD(F_3D_LEVEL, R_MX52, 0, 6, K_UINT, T_SAFE, FF_PERSIST | FF_DRVOWNED, E_NONE, PG_EFFECTS, FMT_3D_BOOST, "fx.3d.level", "3-D level", "Amount of 3-D effect, the space control bits of ESS's ES938. Measured: the copy added to the S peaks at +16.7 dB at 447 Hz at 3Fh and about 0.75 dB lower a step under it, through the attenuator's eight sections, -31.3 dB at 0. Reset to zero by hardware reset (DS p.62, docs/SPATIALIZER.md)")
 
 /* ESS's Windows 95 and NT drivers write 54h, 56h, 58h and 5Ah with 8Fh, 95h, 94h and 80h each time they enable the device with 3-D on, and Linux writes them as "recommended values". ESS's Windows 98 driver leaves them alone. No data sheet describes them (docs/SPATIALIZER.md). */
 REG(R_MX54, BK_MIXER, 0, 0x54, 0, "3-D limit rise level (undocumented)", 0)
@@ -276,9 +276,9 @@ FLD(F_3D_FALL, R_MX58, 0, 4, K_UINT, T_CAUTION, FF_PERSIST | FF_DRVOWNED, E_NONE
 
 REG(R_MX5A, BK_MIXER, 0, 0x5A, 0, "3-D limit offset (undocumented)", 0)
 FLD(F_3D_R5A, R_MX5A, 0, 8, K_HEX, T_CAUTION, FF_PERSIST | FF_DRVOWNED, E_NONE, PG_EFFECTS, FMT_3D_FIXED, "fx.3d.reg5a", "3-D limit fixed level", "Undocumented; ESS's drivers and Linux write 80h. Measured with the limit on: a level added to those of 54h and 56h, in proportion to the value, -36.3 dBFS at 80h and none at 00h, so quiet sound keeps its width. Nothing with the limit off (docs/SPATIALIZER.md)")
-/* 5Eh reads the effect's gain as it is now; also at 5Fh, DEh and DFh */
+/* 5Eh reads the effect's gain as it is now; also at 5Fh, DEh and DFh. Mixer 5Ch, which no driver touches, selects what it reads: with 5Ch bit 5 set, 5Eh reads the processor's output instead, its left and right as the converter that feeds the limit samples them, 22049.5 times a second, two 16-bit words of four reads after a read of 5Ch, offset binary and inverted. 5Ch bit 6 holds those words and the limit's input with them, bits 4:0 keep what is written with no effect seen, and bit 7 (also 5Dh) is the effect's clock, 22049.5 Hz (docs/S3DMEASURE.md) */
 REG(R_MX5E, BK_MIXER, 0, 0x5E, 0, "3-D live gain (undocumented)", 0)
-FLD(F_3D_GAIN, R_MX5E, 0, 8, K_UINT, T_RO, 0, E_NONE, PG_EFFECTS, FMT_3D_GAIN, "fx.3d.gain", "3-D live gain", "Undocumented and read-only. Measured: the effect's gain as it is now, a counter of 0.1875 dB steps whose full value is 4 times 52h, which a change of 52h moves to at 258 dB a second; the limit holds it lower, and a reset or the effect off puts it to 0 (docs/SPATIALIZER.md)")
+FLD(F_3D_GAIN, R_MX5E, 0, 8, K_UINT, T_RO, 0, E_NONE, PG_EFFECTS, FMT_3D_GAIN, "fx.3d.gain", "3-D live gain", "Undocumented, read-only. Measured: the live gain, a counter whose bits switch the attenuator's sections, 0.1875 dB a step on average, full at 4 times 52h, which it moves to at 258 dB a second; the limit holds it lower, a reset puts it to 0. 5Ch bit 5 makes it read the output (docs/SPATIALIZER.md)")
 
 REG(R_MX60, BK_MIXER, 0, 0x60, 0, "Left master volume and mute", 62)
 FLD(F_MVOL_L, R_MX60, 0, 6, K_UINT, T_SAFE, FF_PERSIST | FF_DRVOWNED, E_NONE, PG_MASTER, FMT_NONE, "master.vol.l", "Master volume L", "Left master volume presented to the analog output, 0.75 dB per step up to 63 (0 dB); 36h after hardware reset (DS p.25, p.59, p.62)")

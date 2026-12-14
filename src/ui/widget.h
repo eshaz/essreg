@@ -133,6 +133,7 @@ enum {
   WF_LIMIT,    // the loop that moves the gain
   WF_SUM,      // the side and its band-passed copy added
   WF_OUT,      // the matrix that makes left and right again
+  WF_ADC,      // the converter that samples the output for the limit
   WF_PARTS
 };
 

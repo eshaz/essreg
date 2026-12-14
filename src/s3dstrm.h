@@ -1,7 +1,7 @@
 /*
  * The processor's output stream: what 5Eh reads while 5Ch bit 5 is set,
  * the 3-D processor's left and right output as its converter samples them
- * on the effect's 22049.4 Hz clock, turned into a VU meter, held peaks,
+ * on the effect's 22049.5 Hz clock, turned into a VU meter, held peaks,
  * the correlation and width of left and right, and a goniometer's
  * phosphor, for the panel's STREAM section.
  *

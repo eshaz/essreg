@@ -97,10 +97,21 @@ void s3dsim_speed(const u8 *reg, double *fall, double *rise);
 void s3dsim_levels(const u8 *reg, double m, double *rise, double *fall);
 
 // what ess3d's tray panel plots, from the effect alone, without the
-// card's path. The S out of an S in (S>S) and of an M in (M>S) at hz, in
-// dB, with the boost gain dB under its full gain, as the limit leaves it
+// card's path: the structure fitted to the Armada's card, which leaves
+// every segment of its takes at their noise floor (docs/S3DMEASURE.md),
+// and not the one card above. The band-pass is continuous, with real poles
+// at 333.3 and 600.4 Hz and a lag of 5.26 us, and its copy peaks 16.7 dB
+// over the S at 447 Hz with 52h at 3Fh; the counter's eight sections give
+// its gain; the monitor's S out is 0.142 M - 0.735 gB(M), keeping 0.00009
+// of the program's own S; and 50h at 08h keeps the one card's low-pass.
+// The S out of an S in (S>S) and of an M in (M>S) at hz, in dB, with the
+// boost gain dB under its full gain, as the limit leaves it
 void s3dsim_curve(const u8 *reg, double hz, double gain, double *ss,
                   double *ms);
+
+// the response that carries the copy, S>S or M>S with the monitor on, at
+// hz and the full gain, as the panel plots it: re and im
+void s3dsim_boosted(const u8 *reg, double hz, double *re, double *im);
 
 // the same at S3DSIM_CURVE_N points, a sixth of an octave each from
 // S3DSIM_CURVE_HZ, into ss[] and ms[], quickly enough for a slider: the

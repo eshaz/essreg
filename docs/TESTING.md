@@ -938,7 +938,7 @@ loaded.
      ceiling, and *Auto* off gives the setting back. After Ctrl+Alt+Del ends
      it, the next `ess3d show` puts it back (`ESS3D.LOG`).
    * Click *Defaults*. The panel shows the effect on, *Monitor* off, *Level*
-     at +16.8 dB, the limit off, M +4.3 and +3.9 dB, -36.3 dBFS, and 51.7
+     at +16.7 dB, the limit off, M +4.3 and +3.9 dB, -36.3 dBFS, and 51.7
      and 5.17 dB a second.
    * With the icon running, copy another `ess3d.exe` over
      `C:\ESSREG\ESS3D.EXE` and open the panel. Its strip says the file was

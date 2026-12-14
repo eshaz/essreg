@@ -363,9 +363,9 @@ DS p.62.
 
 * **5:0 3-D level** (`fx.3d.level`, level, safe, profile, driver sets it).
   Amount of 3-D effect, the space control bits of ESS's ES938. Measured: the
-  boost added to the S peaks at +16.8 dB near 450 Hz at 3Fh, and 0.75 dB
-  lower for each step under it, -30.5 dB at 0. Reset to zero by hardware
-  reset (DS p.62, docs/SPATIALIZER.md).
+  copy added to the S peaks at +16.7 dB at 447 Hz at 3Fh and about 0.75 dB
+  lower a step under it, through the attenuator's eight sections, -31.3 dB
+  at 0. Reset to zero by hardware reset (DS p.62, docs/SPATIALIZER.md).
 
 ### 54h 3-D limit rise level (undocumented)
 
@@ -422,13 +422,20 @@ Not in the data sheet.
 
 Not in the data sheet.
 
-> 5Eh reads the effect's gain as it is now; also at 5Fh, DEh and DFh
+> 5Eh reads the effect's gain as it is now; also at 5Fh, DEh and DFh. Mixer
+> 5Ch, which no driver touches, selects what it reads: with 5Ch bit 5 set,
+> 5Eh reads the processor's output instead, its left and right as the
+> converter that feeds the limit samples them, 22049.5 times a second, two
+> 16-bit words of four reads after a read of 5Ch, offset binary and
+> inverted. 5Ch bit 6 holds those words and the limit's input with them,
+> bits 4:0 keep what is written with no effect seen, and bit 7 (also 5Dh) is
+> the effect's clock, 22049.5 Hz (docs/S3DMEASURE.md)
 
-* **7:0 3-D live gain** (`fx.3d.gain`, level, read-only). Undocumented and
-  read-only. Measured: the effect's gain as it is now, a counter of 0.1875
-  dB steps whose full value is 4 times 52h, which a change of 52h moves to
-  at 258 dB a second; the limit holds it lower, and a reset or the effect
-  off puts it to 0 (docs/SPATIALIZER.md).
+* **7:0 3-D live gain** (`fx.3d.gain`, level, read-only). Undocumented,
+  read-only. Measured: the live gain, a counter whose bits switch the
+  attenuator's sections, 0.1875 dB a step on average, full at 4 times 52h,
+  which it moves to at 258 dB a second; the limit holds it lower, a reset
+  puts it to 0. 5Ch bit 5 makes it read the output (docs/SPATIALIZER.md).
 
 ### 60h Left master volume and mute
 

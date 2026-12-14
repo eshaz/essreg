@@ -11,12 +11,13 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   `vxdapi`, `simhw` (a simulated ES1869 for the tests), `ess3d` (the
   commands of `ess3d.exe`), `fmrec` (esfmrec's WAV header, file names and
   levels), `s3dmeas` (ess3d's measurement of the 3-D effect, with an effect
-  in `s3dsim` that follows one card's measurement, for the tests, /sim and
-  the panel's graph, which `s3dmodel` turns into integers), `s3dstrm` (the
-  processor's output read from 5Eh's port, as the panel's meters and
-  goniometer, with its kernels in C, in MMX for ess3d.exe in
-  `src/win/s3dmmx.asm`, and in GCC's MMX intrinsics), `s3dauto` (AUTO, the
-  panel's automatic 3-D control on that output, the slow half of the
+  in `s3dsim` that follows one card's measurement, for the tests and /sim,
+  and beside it the structure fitted to every measurement of the Armada's
+  card, for the panel's graphs and readouts, which `s3dmodel` turns into
+  integers), `s3dstrm` (the processor's output read from 5Eh's port, as the
+  panel's meters and goniometer, with its kernels in C, in MMX for ess3d.exe
+  in `src/win/s3dmmx.asm`, and in GCC's MMX intrinsics), `s3dauto` (AUTO,
+  the panel's automatic 3-D control on that output, the slow half of the
   Spatializer's AutoSpace loop), `wavestat` (what ES1869.DRV is doing, read
   from its data segment for essctl), `drvinst` (essinst's checks of the
   drivers, and its staging through WININIT.INI), `sb16t` (sb16test's checks
@@ -120,28 +121,33 @@ chip on DOS and Windows 9x. [README.md](README.md) is the user guide.
   (`tests/test_winhelp.py`).
 * `tools/` holds the builders, the RE tools, `guard.py`, `wineshot.sh`,
   `dualwav.py`, which makes 4-channel files for dual playback,
-  `hdpmifix.py`, which fixes HDPMI32i, and `sb16rec.py`, `essprec.py` and
+  `hdpmifix.py`, which fixes HDPMI32i, `sb16rec.py`, `essprec.py` and
   `wchkrec.py`, which analyze a recording of `SB16TEST /R`, `ESSPROBE /R`
   and `ESSWCHK /R` against its report, on `recan.py`'s markers, clock and
-  measures. `tests/` holds the Python tests (`esfmemu.py`, `vxdemu.py` and
-  `drvemu.py` run the drivers in a CPU emulator, `tsremu.py` runs
-  `esssb16.com` in one, with DOS, the memory managers and the DPMI host in
-  Python, and `dosrun.py` a DOS program, `sb16test.exe` or `essprobe.exe`,
-  in front of a card), and `tests/host/` the C tests. `sb16.py` is the Sound
-  Blaster 16 that the fronts are tested against, `esschip.py` the chip's
-  audio behind them, `dma8237.py` the DMA controllers, `sbgame.py` and
-  `sbscenes.py` what games do, and `sbfronts.py` the fronts as cards, with a
-  model of VDMAD for the VxD's, and the bare chip with a VGA (`ChipCard`);
-  `emm386dma.py` is EMM386's DMA translation, `pcicfg.py` the PCI
-  configuration space with the laptop's PIIX4, and `mpu401.py` the chip's
-  MPU-401 UART with a loopback cable. `sbfsm.py` is the front as a state
-  machine in Python, the reference of [SB16_FRONT.md](docs/SB16_FRONT.md),
-  and `sbops.py` the operations that the chip's model records. `sbfuzz.py`
-  makes random games, which `tests/test_sbfsm.py` plays on the fronts and
-  the reference alike. `midiref.py` is what General MIDI asks of a device,
-  the reference that `tests/test_midisuite.py` checks both MIDI devices of
-  ESFM.DRV against, message by message, with songs
-  ([MIDI_SUITE.md](docs/MIDI_SUITE.md)).
+  measures, and the Spatializer's measurement tools (`s3drun.c`,
+  `s3dvec.py`, `s3dfit.py`, and the oracle's `s3dprobe.c` and
+  `s3doracle.py`). `tools/s3d/` holds the research behind
+  [S3DMEASURE.md](docs/S3DMEASURE.md), as its README.txt lists it: the
+  oracle's emulation (`s3demu.py`) and eigen analysis (`xeig.py`), the
+  analysis scripts, the session scripts and the Windows 98 rounds' batches.
+  `tests/` holds the Python tests (`esfmemu.py`, `vxdemu.py` and `drvemu.py`
+  run the drivers in a CPU emulator, `tsremu.py` runs `esssb16.com` in one,
+  with DOS, the memory managers and the DPMI host in Python, and `dosrun.py`
+  a DOS program, `sb16test.exe` or `essprobe.exe`, in front of a card), and
+  `tests/host/` the C tests. `sb16.py` is the Sound Blaster 16 that the
+  fronts are tested against, `esschip.py` the chip's audio behind them,
+  `dma8237.py` the DMA controllers, `sbgame.py` and `sbscenes.py` what games
+  do, and `sbfronts.py` the fronts as cards, with a model of VDMAD for the
+  VxD's, and the bare chip with a VGA (`ChipCard`); `emm386dma.py` is
+  EMM386's DMA translation, `pcicfg.py` the PCI configuration space with the
+  laptop's PIIX4, and `mpu401.py` the chip's MPU-401 UART with a loopback
+  cable. `sbfsm.py` is the front as a state machine in Python, the reference
+  of [SB16_FRONT.md](docs/SB16_FRONT.md), and `sbops.py` the operations that
+  the chip's model records. `sbfuzz.py` makes random games, which
+  `tests/test_sbfsm.py` plays on the fronts and the reference alike.
+  `midiref.py` is what General MIDI asks of a device, the reference that
+  `tests/test_midisuite.py` checks both MIDI devices of ESFM.DRV against,
+  message by message, with songs ([MIDI_SUITE.md](docs/MIDI_SUITE.md)).
 * `docs/` holds [TESTING.md](docs/TESTING.md),
   [ESFM_MIDI.md](docs/ESFM_MIDI.md), [ESFM_GM.md](docs/ESFM_GM.md),
   [ESFM_OPL3.md](docs/ESFM_OPL3.md), [ESFM_BANK.md](docs/ESFM_BANK.md),
@@ -531,12 +537,13 @@ tools/wineshot.sh run ess3d.exe /sim tray
   at once. The signal-flow diagram (`w_flow`) draws the effect as measured,
   every block where SPATIALIZER.md's "How the processor works" puts it: both
   matrices take both inputs, *Level* is the gain after the band-pass, and
-  the limit is the loop that moves that gain from the side out and the mid,
-  never a stage of the sound. Each control's help is its text in `layout.c`,
-  and each block of the diagram has its own in `lay_flow_tips` (its box in
-  `widget.c`, `WF_*`), saying what the part does and shows, its curves, lit
-  areas and lit blocks included. `tools/uitips.py` writes them into the
-  manual ([ESS3D.md](docs/ESS3D.md#the-parts-of-the-panel)), and
+  the limit is the loop that moves that gain from the side out and the mid
+  as the converter (*A/D*) samples the output, never a stage of the sound.
+  Each control's help is its text in `layout.c`, and each block of the
+  diagram has its own in `lay_flow_tips` (its box in `widget.c`, `WF_*`),
+  saying what the part does and shows, its curves, lit areas and lit blocks
+  included. `tools/uitips.py` writes them into the manual
+  ([ESS3D.md](docs/ESS3D.md#the-parts-of-the-panel)), and
   `tools/ess3dman.py` into the help file and the man page, a topic each,
   numbered `LAY_TOPIC_CTL` plus the control or `LAY_TOPIC_BLOCK` plus the
   block; `tests/test_docs.py` checks all three, so run both tools after

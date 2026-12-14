@@ -544,35 +544,36 @@ void w_pane(struct gfx *g, s16 x, s16 y, s16 w, s16 h) {
 }
 
 // the signal flow's rows and columns, from its top left
-#define FL_YD 2     // the side's own way
-#define FL_YS 11    // the side
-#define FL_YL 23    // the limit
-#define FL_YM 32    // the mid
-#define FL_MX 15    // the input's matrix
-#define FL_MW 20    // a matrix's width
-#define FL_TAP 42   // where the side's own way leaves the side
-#define FL_SEL 46   // where the mid comes up to the band-pass
-#define FL_BX 49    // the band-pass
-#define FL_BW 41    // and its width
-#define FL_LX 100   // the level, and the limit under it
-#define FL_LW 30    // the level's width
-#define FL_KW 40    // the limit's width
-#define FL_SX 146   // the sum's middle
-#define FL_MTAP 125 // where the limit takes the mid
-#define FL_STAP 160 // and the side out
-#define FL_OX 195   // the output's matrix
+#define FL_YD 2   // the side's own way
+#define FL_YS 11  // the side
+#define FL_YL 23  // the limit
+#define FL_YM 32  // the mid
+#define FL_MX 15  // the input's matrix
+#define FL_MW 20  // a matrix's width
+#define FL_TAP 42 // where the side's own way leaves the side
+#define FL_SEL 46 // where the mid comes up to the band-pass
+#define FL_BX 49  // the band-pass
+#define FL_BW 41  // and its width
+#define FL_LX 100 // the level, and the limit under it
+#define FL_LW 30  // the level's width
+#define FL_KW 40  // the limit's width
+#define FL_SX 146 // the sum's middle
+#define FL_DX 150 // the converter, which takes the side out and the mid
+#define FL_DW 21  // at its middle, and its width
+#define FL_OX 195 // the output's matrix
 
 // each part's box, from the diagram's top left: x, y, w, h
 static const s16 fl_parts[WF_PARTS][4] = {
     {FL_MX - 1, FL_YS - 6, FL_MW + 2, FL_YM - FL_YS + 13}, // WF_IN
     {FL_MX + FL_MW + 1, FL_YS - 3, FL_BX - FL_MX - FL_MW - 1,
-     FL_YM - FL_YS + 7},                                  // WF_MONITOR
-    {FL_TAP - 2, 0, FL_SX - FL_TAP + 5, FL_YD + 4},       // WF_SIDE
-    {FL_BX, FL_YS - 4, FL_BW, 9},                         // WF_BANDPASS
-    {FL_LX, FL_YS - 4, FL_LW, 9},                         // WF_LEVEL
-    {FL_LX, FL_YL - 4, FL_KW, 9},                         // WF_LIMIT
-    {FL_SX - 5, FL_YS - 5, 11, 11},                       // WF_SUM
-    {FL_OX - 1, FL_YS - 6, FL_MW + 2, FL_YM - FL_YS + 13} // WF_OUT
+     FL_YM - FL_YS + 7},                                   // WF_MONITOR
+    {FL_TAP - 2, 0, FL_SX - FL_TAP + 5, FL_YD + 4},        // WF_SIDE
+    {FL_BX, FL_YS - 4, FL_BW, 9},                          // WF_BANDPASS
+    {FL_LX, FL_YS - 4, FL_LW, 9},                          // WF_LEVEL
+    {FL_LX, FL_YL - 4, FL_KW, 9},                          // WF_LIMIT
+    {FL_SX - 5, FL_YS - 5, 11, 11},                        // WF_SUM
+    {FL_OX - 1, FL_YS - 6, FL_MW + 2, FL_YM - FL_YS + 13}, // WF_OUT
+    {FL_DX, FL_YL - 4, FL_DW, 9}                           // WF_ADC
 };
 
 void w_flow_box(int part, s16 *x, s16 *y, s16 *w, s16 *h) {
@@ -645,6 +646,14 @@ static void up(struct gfx *g, s16 x, s16 y0, s16 y1, u8 c) {
           c);
 }
 
+// a wire down from y0, its arrow pointing down at y1
+static void down(struct gfx *g, s16 x, s16 y0, s16 y1, u8 c) {
+  if (y1 > y0 + 2)
+    vwire(g, x, y0, (s16)(y1 - 3), c);
+  gfx_tri(g, (s16)(x - 2), (s16)(y1 - 2), (s16)(x + 3), (s16)(y1 - 2), x,
+          (s16)(y1 + 1), c);
+}
+
 // where a wire branches
 static void node(struct gfx *g, s16 x, s16 y, u8 c) {
   gfx_fill(g, (s16)(x - 1), (s16)(y - 1), 3, 3, c);
@@ -694,7 +703,8 @@ void w_flow(struct gfx *g, s16 x, s16 y, s16 w, const u8 *reg, int hot,
       yd = (s16)(y + FL_YD), yl = (s16)(y + FL_YL), sx = (s16)(x + FL_SX),
       tap = (s16)(x + FL_TAP), sel = (s16)(x + FL_SEL), bx = (s16)(x + FL_BX),
       ix = (s16)(x + FL_MX + FL_MW), ox = (s16)(x + FL_OX),
-      lx = (s16)(x + FL_LX), yb = (s16)(y + W_FLOW_H - 1);
+      lx = (s16)(x + FL_LX), yb = (s16)(y + W_FLOW_H - 1),
+      dx = (s16)(x + FL_DX), dm = (s16)(dx + FL_DW / 2);
   u8 wc = on ? C_TEXT2 : C_FACE_LO, tc = on ? C_INK : C_FACE_LO,
      mc = on ? C_TEAL : C_FACE_LO, kc = lim ? C_TEXT2 : C_FACE_LO;
 
@@ -760,14 +770,18 @@ void w_flow(struct gfx *g, s16 x, s16 y, s16 w, const u8 *reg, int hot,
   gfx_fill(g, (s16)(sx - 2), ys, 5, 1, wc);
   gfx_fill(g, sx, (s16)(ys - 2), 1, 5, wc);
   wire(g, (s16)(sx + 5), ys, ox, wc, 1);
-  // the limit: it watches the side out against the mid and moves the gain
+  // the converter samples the output, drawn as the side out and the mid
+  // that the limit forms from it, and 5Eh's port reads it for STREAM
+  node(g, dm, ys, wc);
+  down(g, dm, (s16)(ys + 2), (s16)(yl - 5), wc);
+  node(g, dm, ym, wc);
+  up(g, dm, (s16)(ym - 2), (s16)(yl + 5), wc);
+  block(g, dx, (s16)(yl - 4), FL_DW, 9, TS_STREAM, "A/D", on, 0,
+        hot == TS_STREAM || part == WF_ADC);
+  // the limit: it compares the two and moves the gain
+  back(g, (s16)(dx - 1), yl, (s16)(lx + FL_KW), kc);
   block(g, lx, (s16)(yl - 4), FL_KW, 9, TS_LIMIT, "LIMIT", on, !lim,
         hot == TS_LIMIT || hot == TS_RATES || part == WF_LIMIT);
-  node(g, (s16)(x + FL_STAP), ys, kc);
-  vwire(g, (s16)(x + FL_STAP), ys, yl, kc);
-  back(g, (s16)(x + FL_STAP), yl, (s16)(lx + FL_KW), kc);
-  node(g, (s16)(x + FL_MTAP), ym, kc);
-  up(g, (s16)(x + FL_MTAP), ym, (s16)(yl + 5), kc);
   up(g, (s16)(lx + FL_LW / 2), (s16)(yl - 5), (s16)(ys + 5), kc);
   if (!on) {
     // the bypass, around it all
