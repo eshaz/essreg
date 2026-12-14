@@ -1,0 +1,64 @@
+@ECHO OFF
+REM the new ess3d on Windows 98, round 13, unattended: ES1869.VXD 1.32,
+REM whose function 0410 reads a burst of the processor's output on its
+REM clock, and the panel's 32-bit helper ESS3DDD.DLL, with DirectDraw for
+REM the scope and a frame every 40 ms. The /sim shot, a shot of the chip's
+REM output while PROG60.WAV plays, then the tray's panel opened for 10 s
+REM with the helper and 10 s without it (renamed), both over the music,
+REM and 10 s with it in quiet. RESTART.VBS asks for the restart.
+DEL "C:\WINDOWS\STARTM~1\PROGRAMS\STARTUP\ESS3DT.BAT"
+C:
+CD \ESS3DT
+CHOICE /C:Y /T:Y,30 /N > NUL
+ECHO start > STEPS.TXT
+IF EXIST C:\WINDOWS\ESS3D.INI COPY C:\WINDOWS\ESS3D.INI C:\ESS3DT\OLD.INI > NUL
+IF EXIST C:\WINDOWS\ESS3D.INI DEL C:\WINDOWS\ESS3D.INI
+ECHO 01 exit q >> STEPS.TXT
+START C:\ESS\ESS3D.EXE exit /q
+CHOICE /C:Y /T:Y,3 /N > NUL
+ECHO 02 exit q >> STEPS.TXT
+START C:\ESS\ESS3D.EXE exit /q
+CHOICE /C:Y /T:Y,3 /N > NUL
+ECHO 03 sim shot >> STEPS.TXT
+START ESS3D.EXE /sim /q /log=C:\ESS3DT\LOG.TXT /shot=C:\ESS3DT\SIM.BMP
+CHOICE /C:Y /T:Y,6 /N > NUL
+IF NOT EXIST SIM.BMP ECHO sim missing >> STEPS.TXT
+ECHO 04 play >> STEPS.TXT
+START C:\WINDOWS\SNDREC32.EXE /PLAY /CLOSE C:\ESS3DT\PROG60.WAV
+CHOICE /C:Y /T:Y,3 /N > NUL
+ECHO 05 real shot >> STEPS.TXT
+START ESS3D.EXE /q /log=C:\ESS3DT\LOG.TXT /shot=C:\ESS3DT\REAL.BMP
+CHOICE /C:Y /T:Y,6 /N > NUL
+IF NOT EXIST REAL.BMP ECHO real missing >> STEPS.TXT
+ECHO 06 tray >> STEPS.TXT
+START ESS3D.EXE tray /q /log=C:\ESS3DT\LOG.TXT
+CHOICE /C:Y /T:Y,5 /N > NUL
+ECHO 07 panel with the helper >> STEPS.TXT
+START ESS3D.EXE tray /q
+CHOICE /C:Y /T:Y,10 /N > NUL
+ECHO 08 close >> STEPS.TXT
+START ESS3D.EXE tray /q
+CHOICE /C:Y /T:Y,2 /N > NUL
+REN ESS3DDD.DLL ESS3DDD.OFF
+IF EXIST ESS3DDD.DLL ECHO helper not renamed >> STEPS.TXT
+ECHO 09 panel without the helper >> STEPS.TXT
+START ESS3D.EXE tray /q
+CHOICE /C:Y /T:Y,10 /N > NUL
+ECHO 10 close >> STEPS.TXT
+START ESS3D.EXE tray /q
+CHOICE /C:Y /T:Y,2 /N > NUL
+REN ESS3DDD.OFF ESS3DDD.DLL
+CHOICE /C:Y /T:Y,25 /N > NUL
+ECHO 11 panel in quiet >> STEPS.TXT
+START ESS3D.EXE tray /q
+CHOICE /C:Y /T:Y,10 /N > NUL
+ECHO 12 close >> STEPS.TXT
+START ESS3D.EXE tray /q
+CHOICE /C:Y /T:Y,3 /N > NUL
+ECHO 13 exit q >> STEPS.TXT
+START ESS3D.EXE exit /q
+CHOICE /C:Y /T:Y,4 /N > NUL
+REM TIPS and STREAM as they were before the round
+IF EXIST C:\ESS3DT\OLD.INI COPY C:\ESS3DT\OLD.INI C:\WINDOWS\ESS3D.INI > NUL
+ECHO 14 restart >> STEPS.TXT
+START WSCRIPT.EXE C:\ESS3DT\RESTART.VBS
