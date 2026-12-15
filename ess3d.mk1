@@ -1,0 +1,125 @@
+# Builds ess3d.exe, which switches the ES1869's 3-D effect from the command
+# line (16-bit Windows, large model).
+#
+# Notes:
+#
+# It uses WIN_CFLAGS and the w_ objects of essctl.mk1, so the Makefile
+# includes it after essctl.mk1.
+#
+# (c) 2026 Ethan Halsall <ethan.s.halsall@gmail.com>
+#
+# Licensed under GPL Version 3.0
+
+w_ess3d.obj : src\ess3d.c .AUTODEPEND
+ *wcc src\ess3d.c $(WIN_CFLAGS) -fo=w_ess3d.obj
+
+w_ess3dw.obj : src\win\ess3dw.c .AUTODEPEND
+ *wcc src\win\ess3dw.c $(WIN_CFLAGS) -fo=w_ess3dw.obj
+
+w_ess3dtr.obj : src\win\ess3dtr.c .AUTODEPEND
+ *wcc src\win\ess3dtr.c $(WIN_CFLAGS) -fo=w_ess3dtr.obj
+
+# the panel: src/ui, which draws it, and ess3dpw.c, its window
+UI_CFLAGS=$(WIN_CFLAGS) -i="src\ui"
+
+w_ess3dpw.obj : src\win\ess3dpw.c .AUTODEPEND
+ *wcc src\win\ess3dpw.c $(UI_CFLAGS) -fo=w_ess3dpw.obj
+
+w_ess3dgx.obj : src\win\ess3dgx.c .AUTODEPEND
+ *wcc src\win\ess3dgx.c $(WIN_CFLAGS) -fo=w_ess3dgx.obj
+
+# ESS3DDD.DLL, the panel's 32-bit helper (Win32): DirectDraw for the
+# scope and a multimedia timer's tick, through the generic thunks
+d_ess3ddd.obj : src\win\ess3ddd.c .AUTODEPEND
+ *wcc386 src\win\ess3ddd.c -bt=nt -bd -zq -os -s -wx -we -i="$(%watcom)/h;$(%watcom)/h/nt" -fo=d_ess3ddd.obj
+
+# ESS3DTK.DLL, the panel's tick (16-bit DLL): MMSYSTEM calls a timer's
+# callback at interrupt time, so its code and data are fixed, and it has no
+# stack checks, as the stack is anyone's then
+k_ess3dtk.obj : src\win\ess3dtk.c .AUTODEPEND
+ *wcc src\win\ess3dtk.c $(WIN_CFLAGS) -bd -zu -s -fo=k_ess3dtk.obj
+
+ess3dtk.dll : k_ess3dtk.obj nestamp.exe .AUTODEPEND
+ @%write ess3dtk.lk1 FIL k_ess3dtk.obj
+ @%append ess3dtk.lk1 LIBR mmsystem.lib
+ @%append ess3dtk.lk1 SEGMENT TYPE CODE FIXED PRELOAD
+ @%append ess3dtk.lk1 SEGMENT TYPE DATA FIXED PRELOAD
+ @%append ess3dtk.lk1 OPTION DESCRIPTION 'ES1869 3-D panel tick'
+ *wlink name ess3dtk.dll sys windows_dll op m op maxe=10 op q op el op heapsize=1k @ess3dtk.lk1
+ nestamp ess3dtk.dll
+
+ess3ddd.dll : d_ess3ddd.obj .AUTODEPEND
+ @%write ess3ddd.lk1 FIL d_ess3ddd.obj
+ @%append ess3ddd.lk1 LIBR winmm.lib
+ @%append ess3ddd.lk1 EXP E3dOpen='_E3dOpen@12',E3dDepth='_E3dDepth@0',E3dColors='_E3dColors@8'
+ @%append ess3ddd.lk1 EXP E3dBlit='_E3dBlit@24',E3dClose='_E3dClose@0',E3dTick='_E3dTick@12',E3dAck='_E3dAck@0'
+ @%append ess3ddd.lk1 EXP E3dTimes='_E3dTimes@4',E3dWhere='_E3dWhere@0'
+ *wlink name ess3ddd.dll sys nt_dll op m op maxe=10 op q op el @ess3ddd.lk1
+
+w_uigfx.obj : src\ui\gfx.c .AUTODEPEND
+ *wcc src\ui\gfx.c $(UI_CFLAGS) -fo=w_uigfx.obj
+
+w_uifont.obj : src\ui\font.c .AUTODEPEND
+ *wcc src\ui\font.c $(UI_CFLAGS) -fo=w_uifont.obj
+
+w_uifdat.obj : src\ui\fontdat.c .AUTODEPEND
+ *wcc src\ui\fontdat.c $(UI_CFLAGS) -fo=w_uifdat.obj
+
+w_uiart.obj : src\ui\artdat.c .AUTODEPEND
+ *wcc src\ui\artdat.c $(UI_CFLAGS) -fo=w_uiart.obj
+
+w_uitheme.obj : src\ui\theme.c .AUTODEPEND
+ *wcc src\ui\theme.c $(UI_CFLAGS) -fo=w_uitheme.obj
+
+w_uiwidg.obj : src\ui\widget.c .AUTODEPEND
+ *wcc src\ui\widget.c $(UI_CFLAGS) -fo=w_uiwidg.obj
+
+w_uigraph.obj : src\ui\graph.c .AUTODEPEND
+ *wcc src\ui\graph.c $(UI_CFLAGS) -fo=w_uigraph.obj
+
+w_uilay.obj : src\ui\layout.c .AUTODEPEND
+ *wcc src\ui\layout.c $(UI_CFLAGS) -fo=w_uilay.obj
+
+w_uipanel.obj : src\ui\panel.c .AUTODEPEND
+ *wcc src\ui\panel.c $(UI_CFLAGS) -fo=w_uipanel.obj
+
+# the output stream's meters, and their MMX kernels, which nasm assembles
+w_s3dstrm.obj : src\s3dstrm.c .AUTODEPEND
+ *wcc src\s3dstrm.c $(UI_CFLAGS) -fo=w_s3dstrm.obj
+
+w_s3dmmx.obj : src\win\s3dmmx.asm
+ *nasm -f obj -o w_s3dmmx.obj src\win\s3dmmx.asm
+
+# AUTO, the automatic 3-D control on the stream
+w_s3dauto.obj : src\s3dauto.c .AUTODEPEND
+ *wcc src\s3dauto.c $(UI_CFLAGS) -fo=w_s3dauto.obj
+
+# the model's floating point, as s3dsim's
+w_s3dmod.obj : src\s3dmodel.c .AUTODEPEND
+ *wcc src\s3dmodel.c $(UI_CFLAGS) -zfp -zgp -fo=w_s3dmod.obj
+
+w_ess3dms.obj : src\win\ess3dms.c .AUTODEPEND
+ *wcc src\win\ess3dms.c $(WIN_CFLAGS) -fo=w_ess3dms.obj
+
+# the measurement's floating point keeps off FS and GS (-zfp -zgp): the
+# 8087 emulator of Windows has no fixups for their segment prefixes
+w_s3dmeas.obj : src\s3dmeas.c .AUTODEPEND
+ *wcc src\s3dmeas.c $(WIN_CFLAGS) -zfp -zgp -zm -fo=w_s3dmeas.obj
+
+w_s3dsim.obj : src\s3dsim.c .AUTODEPEND
+ *wcc src\s3dsim.c $(WIN_CFLAGS) -zfp -zgp -fo=w_s3dsim.obj
+
+ess3d.res : src\win\ess3d.rc src\win\ess3dres.h src\win\essctl.ico src\win\ess3don.ico src\win\ess3doff.ico
+ *wrc -q -r -bt=windows -i="$(%watcom)/h;$(%watcom)/h/win;src\win" src\win\ess3d.rc -fo=ess3d.res
+
+UI_OBJS=w_ess3dpw.obj w_ess3dgx.obj w_uigfx.obj w_uifont.obj w_uifdat.obj w_uiart.obj w_uitheme.obj w_uiwidg.obj w_uigraph.obj w_uilay.obj w_uipanel.obj w_s3dmod.obj w_s3dstrm.obj w_s3dmmx.obj w_s3dauto.obj
+
+ess3d.exe : w_ess3dw.obj w_ess3dtr.obj w_ess3dms.obj w_s3dmeas.obj w_s3dsim.obj w_ess3d.obj w_winio.obj w_wheel.obj w_esshw.obj w_esscat.obj w_essio.obj w_simhw.obj w_vxdapi.obj w_vxdcall.obj $(UI_OBJS) ess3d.res nestamp.exe .AUTODEPEND
+ @%write ess3d.lk1 FIL w_ess3dw.obj,w_ess3dtr.obj,w_ess3dms.obj,w_s3dmeas.obj,w_s3dsim.obj,w_ess3d.obj,w_winio.obj,w_wheel.obj,w_esshw.obj,w_esscat.obj,w_essio.obj,w_simhw.obj,w_vxdapi.obj,w_vxdcall.obj
+ @%append ess3d.lk1 FIL w_ess3dpw.obj,w_ess3dgx.obj,w_uigfx.obj,w_uifont.obj,w_uifdat.obj,w_uiart.obj,w_uitheme.obj,w_uiwidg.obj,w_uigraph.obj,w_uilay.obj,w_uipanel.obj,w_s3dmod.obj,w_s3dstrm.obj,w_s3dmmx.obj,w_s3dauto.obj
+ @%append ess3d.lk1 LIBR mmsystem.lib
+ @%append ess3d.lk1 SEGMENT CLASS 'CODE' MOVEABLE DISCARDABLE
+ @%append ess3d.lk1 OPTION DESCRIPTION 'ES1869 3-D'
+ *wlink name ess3d sys windows op m op maxe=10 op q op el op stack=8k op heapsize=1k @ess3d.lk1
+ *wrc -q -bt=windows ess3d.res ess3d.exe
+ nestamp ess3d.exe

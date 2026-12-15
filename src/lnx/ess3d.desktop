@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ES1869 3-D
+GenericName=3-D Sound Panel
+Comment=The ES1869's Spatializer 3-D effect: its level, limit and output
+Exec=ess3d
+Icon=ess3d
+Terminal=false
+Categories=AudioVideo;Mixer;
+Keywords=ES1869;Spatializer;3D;stereo;sound;
